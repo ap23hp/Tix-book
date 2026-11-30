@@ -1,0 +1,6 @@
+# Commits that only reformat code. `git blame` skips them and shows the
+# commit that really wrote each line. GitHub's blame view reads this file by
+# itself; locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: format api and web with Prettier (#95), formatting only, 28 files
+ae5fc243a6b19791033c1f2fd75813fbcfff9aad
