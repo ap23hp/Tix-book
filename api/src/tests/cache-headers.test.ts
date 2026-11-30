@@ -3,11 +3,12 @@ import request from "supertest";
 import app from "../app.js";
 import { prisma } from "../lib/prisma.js";
 import { createSession, SESSION_COOKIE } from "../lib/session.js";
-import { NO_STORE, PUBLIC_SHORT } from "../lib/cache-headers.js";
+import { NO_STORE } from "../lib/cache-headers.js";
 
-// Decision 072: only public GETs may be kept by Vercel's CDN, briefly;
-// everything else (anything about the logged-in user, errors, writes) says
-// private, no-store.
+// Decision 072: no API answer may be kept by any cache. The public event
+// list, search and event page carry seats left, which is never cached
+// (decision 063); everything else is about the logged-in user, an error or
+// a write.
 
 const runId = Date.now();
 const PREFIX = "cachehdr-test-";
@@ -51,17 +52,19 @@ afterAll(async () => {
 });
 
 describe("Cache-Control on the API", () => {
-  it("public GETs: a short CDN cache, never kept by the browser", async () => {
-    expect(PUBLIC_SHORT).toBe(
-      "public, max-age=0, s-maxage=5, stale-while-revalidate=25",
-    );
+  it("public GETs carry seats left, so no shared cache may keep them", async () => {
     for (const path of [
       "/api/v1/events",
       `/api/v1/events?q=${PREFIX}${runId}`,
       `/api/v1/events/${eventId}`,
     ]) {
       const res = await request(app).get(path).expect(200);
-      expect(res.headers["cache-control"]).toBe(PUBLIC_SHORT);
+      // The reason: every one of these answers includes seats left
+      const events = res.body.events ?? [res.body];
+      expect(events.length).toBeGreaterThan(0);
+      for (const event of events) expect(event).toHaveProperty("seatsLeft");
+      expect(res.headers["cache-control"]).toBe(NO_STORE);
+      expect(res.headers["cache-control"]).not.toMatch(/public|s-maxage/);
     }
   });
 

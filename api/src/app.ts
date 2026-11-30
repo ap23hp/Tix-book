@@ -30,8 +30,8 @@ app.use(
   createProxyLogger({ trustProxy: () => app.get("trust proxy") }),
 );
 
-// Nothing from the API is cached unless a route says so (decision 072):
-// Vercel's CDN honours our Cache-Control on the rewrite
+// Nothing from the API is stored by any cache (decision 072): Vercel's
+// CDN honours our Cache-Control on the rewrite
 app.use("/api", noStoreByDefault);
 
 // Stripe webhooks first: they need the raw body for the signature check,
