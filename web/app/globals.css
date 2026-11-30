@@ -109,8 +109,16 @@
   .ticket-notched {
     --notch-y: calc(100% - 81px);
     mask-image:
-      radial-gradient(circle 11px at 0 var(--notch-y), transparent 10.5px, #000 11px),
-      radial-gradient(circle 11px at 100% var(--notch-y), transparent 10.5px, #000 11px);
+      radial-gradient(
+        circle 11px at 0 var(--notch-y),
+        transparent 10.5px,
+        #000 11px
+      ),
+      radial-gradient(
+        circle 11px at 100% var(--notch-y),
+        transparent 10.5px,
+        #000 11px
+      );
     mask-composite: intersect;
   }
 }

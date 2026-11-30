@@ -4,8 +4,7 @@ import { postJson, type FieldErrors } from "@/lib/client-api";
 export type { FieldErrors };
 
 export type AuthResult =
-  | { ok: true }
-  | { ok: false; message: string; fieldErrors: FieldErrors };
+  { ok: true } | { ok: false; message: string; fieldErrors: FieldErrors };
 
 export async function postAuth(
   path: string,

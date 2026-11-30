@@ -4,4 +4,3 @@ export const display =
 
 export const label =
   "font-mono text-label font-medium uppercase tracking-[0.08em]";
-  
