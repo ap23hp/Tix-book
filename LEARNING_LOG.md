@@ -1519,9 +1519,9 @@ queries for 1 row and for many."
 ## Cache-Control, layout shift and Core Web Vitals (#91, 26 Nov 2026)
 
 **Cache-Control says who may keep a copy:** `private` = only the browser, `no-store` = nobody,
-`public, s-maxage=5` = a shared cache (Vercel's CDN) for 5 s, `stale-while-revalidate=25` = it
-may serve the old copy for 25 s more while it fetches a new one. Default for our API is now
-`private, no-store`; only the public event list and event page are shared, briefly.
+`public, s-maxage=5` = a shared cache (Vercel's CDN) may keep it for 5 s. Our API now sends
+`private, no-store` on everything. I first gave the public event list and page a 5 s CDN
+cache, but they carry seats left, which we never cache (decision 063), so they're no-store too.
 
 **Why it matters behind a proxy:** Vercel's CDN follows our header on the rewrite. If a page
 about *me* were ever marked public, the next visitor could get my copy.
@@ -1533,5 +1533,6 @@ Playwright and the browser's own PerformanceObserver (`node scripts/vitals.mjs`)
 **The shift I found:** the loading skeleton was shorter than the screen, so the footer was
 visible and jumped down when the events arrived. A skeleton should have the real page's shape.
 
-**Interview line:** "I default API responses to private, no-store and opt public GETs into a
-short CDN cache, so a personal response can never land in a shared cache."
+**Interview line:** "Before caching a response, I check what's in it: our public event page
+includes live seats left, so it gets no-store; at scale I'd cache the event details and fetch
+the seat count separately."

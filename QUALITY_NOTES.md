@@ -257,11 +257,13 @@ Testing approach, accessibility checks, known issues and things to review.
   isn't helped by these indexes.
 
 ## Cache-Control and Core Web Vitals (#91, 30 Nov 2026)
-- `cache-headers.test.ts`: list, search and event page → `public, max-age=0, s-maxage=5,
-  stale-while-revalidate=25`; My events, my event, its bookings, my bookings → `private,
-  no-store`; 404, 400, 401 and an unknown route → `private, no-store`; logout → no-store.
-  Breaking on purpose (no default middleware) failed 3 tests. Checked by hand through the
-  local Next rewrite: list 200 public, `/auth/me` 401 `private, no-store`.
+- `cache-headers.test.ts`: list, search and event page include `seatsLeft` and get
+  `private, no-store` (no `public`, no `s-maxage`); My events, my event, its bookings, my
+  bookings → `private, no-store`; 404, 400, 401 and an unknown route → `private, no-store`;
+  logout → no-store. Breaking on purpose: no default middleware failed 3 tests (26 Nov); a
+  public CDN header put back on the list failed 1 (30 Nov, after switching to option B).
+  Checked by hand through the local Next rewrite on 30 Nov (before option B): `/auth/me` 401
+  `private, no-store`.
 - `Skeletons.test.tsx`: loading status, 3 filter placeholders, 6 cards. Breaking on purpose
   (back to 3 cards) failed 1 test. Web 189/189, API 225/225 (229/229 after rebasing on #90).
 - **Core Web Vitals** (`node scripts/vitals.mjs <base> 5`, headless Chromium, median of 5

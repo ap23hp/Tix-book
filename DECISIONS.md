@@ -1183,6 +1183,9 @@ the gain on production may be small (decision 060). Two Redis calls per hit (ver
 Revisit if: seats can be cached with a guaranteed update (e.g. a counter row per event
 updated in the booking transaction), or a hit should be one call (keep the version in memory
 for a second).
+**Update (30 Nov 2026, decision 072):** the same rule now covers Vercel's CDN too. The list,
+search and event page carry seats left, so the API sends `private, no-store` on them: no
+shared cache keeps a copy, and seats left is never cached anywhere.
 
 ## 064 — Rate limits per IP, and what happens when Redis is down
 Date: 2026-11-25
@@ -1487,48 +1490,55 @@ per booking) turned 6 queries into 15 and failed the test.
 Revisit if: a slow query shows up in production, search gets slow (trigram index), or
 writes become the bottleneck.
 
-## 072 — Cache-Control: a short CDN cache for public GETs, no-store for everything else
-Date: 2026-11-26 (issue #91)
+## 072 — Cache-Control: no-store on every API answer, the public GETs included
+Date: 2026-11-26, changed 2026-11-30 (issue #91)
 **Problem:** the API sent no Cache-Control, so Vercel added `public, max-age=0,
 must-revalidate` to every answer through the rewrite, a 401 from `/auth/me` included.
 Vercel honours upstream `Cache-Control` on external rewrites (on by default for projects
 created after 6 Apr 2026), and its docs don't say a request with a `Cookie` header is never
 cached. So the API has to say, on every answer, who may keep it.
-**Options:** (1) leave it: nothing is cached today, but a future header could cache a private
-answer; (2) cache public GETs for minutes: fewer requests reach Render, but "seats left"
-would be minutes old, which decision 063 avoided in Redis; (3) (chosen) **default
-`private, no-store` for every `/api` answer (errors too), and a short CDN cache only on the
-public GETs:** `public, max-age=0, s-maxage=5, stale-while-revalidate=25` on the event
-list, search and one event.
-**Why:** private answers can never end up in a shared cache, whatever changes later. Public
-pages can be answered by Vercel's CDN for a few seconds (and while Render wakes up from a
-background refresh), and "seats left" is at most about 30 s old. That's only what's shown:
-a hold always counts seats in Postgres inside a transaction (decision 024), so nothing can be
-oversold. `max-age=0` means browsers always ask again; Vercel strips `s-maxage` and
-`stale-while-revalidate` before the browser sees them.
-**Not affected:** Server Components call Render directly (`API_URL`), not through Vercel's
-CDN, so the first page load doesn't use this cache; client-side "Load more" and search do.
+**Options for the public GETs** (event list, search, one event):
+(A) a short CDN cache (`s-maxage=5, stale-while-revalidate=25`) and amend 063: seats left up
+to ~30 s old, display only
+(B) (chosen) **`private, no-store` like everything else**
+(C) cache the event details at the CDN and fetch seats left from a separate uncached
+endpoint: right at scale (README, "How I'd scale this"), but more code and one more request
+per page
+(D) a smaller window (`s-maxage=1`, no stale): still caches seats, just for less time
+**Why B:** every one of these answers includes seats left (`withSeatsLeft` in
+`routes/events.ts`), and decision 063 says seats left is never cached. With A, a page could
+say "3 left" for an event that just sold out; the hold would still refuse (it counts in a
+transaction), so nothing is oversold, but the visitor finds out late. The gain from A is
+small: Server Components call Render directly (`API_URL`), not through Vercel's CDN, so only
+client-side "Load more" and search would have used it.
+**Checked:** none of these routes depends on the cookie (no `requireAuth`, no `getUser`,
+`status: PUBLISHED` hard-coded, `meetingLink` omitted); an organiser's draft is only served by
+`/events/mine/:id`. So a shared cache would have been safe from a privacy point of view; the
+reason for B is seats left.
+**Default for every `/api` answer:** `private, no-store`, set by one middleware before the
+routers, and again in the error handler. Private answers can never end up in a shared
+cache, whatever changes later.
 **Also in this PR:** the home page's loading skeleton now has the real page's shape (filter
 row and 6 cards instead of 3), because the footer moved when the list streamed in (CLS 0.05
 on desktop). Images: no raster images (the QR code is an SVG data URL, fonts use
 `next/font`), so nothing for `next/image` to do; if cover images are shown later, they should
 use `next/image` with `remotePatterns`.
-**Trade-off:** 5 s at the CDN saves little on a site this small; the gain is mostly the
-safety of explicit headers. Purging: dashboard purge on Hobby if ever needed.
-Revisit if: seats left must be live (decision 073) or traffic grows (longer `s-maxage` on the
-list, with a `Vercel-Cache-Tag` per event to purge on edit).
+**Trade-off:** every public request reaches Render (and wakes it if it sleeps); no CDN help on
+a traffic spike. Fine at this size.
+Revisit if: traffic grows: then option C, with a cache tag per event to purge on edit.
 Sources: https://vercel.com/docs/rewrites , https://vercel.com/docs/headers/cache-control-headers ,
 https://vercel.com/docs/caching/cdn-cache
 
 ## 073 — Live "seats left" counter: not built; how I would build it
 Date: 2026-11-26 (issue #91)
 **Today:** seats left is fresh on every page load (never cached in Redis, decision 063; at
-most ~30 s at Vercel's CDN, decision 072), and the hold is the source of truth: it locks
+never cached at Vercel's CDN either, decision 072), and the hold is the source of truth: it locks
 the event row and counts in a transaction, so the last seat can't be sold twice.
 **Options for a live counter:**
 (1) polling: the event page asks `GET /events/:id` every 10–30 s. Simplest, works through
-Vercel's rewrite and the CDN cache absorbs it; but every open tab keeps Render (and Neon)
-awake, which on free plans uses the monthly hours (decision 069)
+Vercel's rewrite; but every request reaches Render (no CDN cache, decision 072), and every
+open tab keeps Render (and Neon) awake, which on free plans uses the monthly hours (decision
+069)
 (2) Server-Sent Events: one long HTTP response per viewer, the API pushes
 `seatsLeft` when a hold, payment or expiry changes it. One-way, plain HTTP, reconnects by
 itself; needs a fan-out between API instances (Redis pub/sub, or Postgres LISTEN/NOTIFY on
