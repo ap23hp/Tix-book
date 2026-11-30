@@ -85,6 +85,8 @@ eventsRouter.get("/", async (req, res) => {
     (event) => new Date(event.startsAt).getTime() > now,
   );
 
+  // Not cached by Vercel's CDN either: the default no-store applies,
+  // because the answer carries seats left (decisions 063, 072)
   res.status(200).json({
     // Seats left always comes fresh from Postgres, never from the cache.
     // Same calculation as GET /:id (lib/seats.ts)
