@@ -234,6 +234,8 @@ So today all visitors through Vercel share one login and one sign-up limit per V
 - **Rate-limit at the edge as well** (a WAF or the host's rate limiting), so floods are stopped before they reach Express or Postgres. Today a made-up session cookie costs one Postgres read before the 401.
 - **Move to a sliding window** if the fixed window's 2× burst at a boundary matters (more Redis commands).
 - **Run more than one API instance** only with Redis healthy: the in-memory fallback counts per process, so the limit would become limit × instances while Redis is down.
+- **Live "seats left":** not built on purpose (decision 073). Today the number is fresh on every page load and the hold is the real check. With real traffic I'd push changes with Server-Sent Events over a Redis channel, announced politely to screen readers only when it matters ("5 seats left", "Sold out").
+- **Cache more at the edge:** public GETs are cached for 5 s at Vercel's CDN today (decision 072). With traffic, a longer `s-maxage` on the list with a cache tag per event, purged when an organiser edits it.
 
 ## Roadmap
 

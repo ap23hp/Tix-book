@@ -256,6 +256,32 @@ Testing approach, accessibility checks, known issues and things to review.
 - Not measured: production (tiny tables there, and no writes allowed); search (`ILIKE`)
   isn't helped by these indexes.
 
+## Cache-Control and Core Web Vitals (#91, 30 Nov 2026)
+- `cache-headers.test.ts`: list, search and event page → `public, max-age=0, s-maxage=5,
+  stale-while-revalidate=25`; My events, my event, its bookings, my bookings → `private,
+  no-store`; 404, 400, 401 and an unknown route → `private, no-store`; logout → no-store.
+  Breaking on purpose (no default middleware) failed 3 tests. Checked by hand through the
+  local Next rewrite: list 200 public, `/auth/me` 401 `private, no-store`.
+- `Skeletons.test.tsx`: loading status, 3 filter placeholders, 6 cards. Breaking on purpose
+  (back to 3 cards) failed 1 test. Web 189/189, API 225/225.
+- **Core Web Vitals** (`node scripts/vitals.mjs <base> 5`, headless Chromium, median of 5
+  fresh visits; mobile = 4× CPU, 150 ms / 1.6 Mbit/s):
+
+| | Desktop home LCP / CLS / INP | Desktop event LCP / CLS | Mobile home LCP / CLS / INP | Mobile event LCP / CLS |
+|---|---|---|---|---|
+| Production, before (26 Nov) | 704 ms / 0.05 / 32 ms | 604 ms / 0.004 | 1388 ms / 0.042 / 40 ms | 1352 ms / 0 |
+| Local prod build, before (`main`'s skeleton) | 452 ms / **0.07** / 48 ms | 404 ms / 0 | 1052 ms / 0.043 / 72 ms | 956 ms / 0.02 |
+| Local prod build, after (this branch) | 500 ms / **0** / 64 ms | 412 ms / 0 | 996 ms / 0.043 / 80 ms | 964 ms / 0.02 |
+
+- What it says: every number was already "good" (LCP ≤ 2.5 s, CLS ≤ 0.1, INP ≤ 200 ms). The
+  skeleton fix removes the desktop home shift (0.07 → 0). LCP and INP differences between
+  runs are noise (tens of ms). Local and production can't be compared with each other (no
+  network to Vercel and Render locally).
+- "After" on production wasn't measured: Vercel Previews need a Vercel login (302), and they
+  call the production API, which only gets the new headers on merge. To do after merge: the
+  same script against https://tix-book.vercel.app.
+- Not fixed: mobile home CLS 0.043 and mobile event 0.02 (a different shift; within "good").
+
 ## Open questions
 - **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066).
   Also not explained: Render stayed awake from 06:05:39 to 06:22:01 UTC with no wake-api run.
@@ -276,7 +302,9 @@ Testing approach, accessibility checks, known issues and things to review.
   failed 4 tests each, in a different file each time (right password → 401; cache tests);
   `npm test -- --runInBand` passed 203/203. Fix: prefixes that don't start with another
   file's prefix.
-- **Vercel and `?limit=100` (20 Nov 2026), not explained yet.** `GET /api/v1/events?limit=100`
+- **Vercel and `?limit=100` (20 Nov 2026): no longer happens (checked 26 Nov 2026).** Through
+  Vercel it now returns the correct 400, with `x-vercel-cache: MISS`. Cause not confirmed;
+  most likely an older API deploy or a cached response at the time. `GET /api/v1/events?limit=100`
   through the Vercel rewrite (tix-book.vercel.app) returned events, but the same request to
   Render directly returned the correct 400 (limit must be 1–50). Possible causes to check:
   Vercel serving a cached response, the rewrite changing the query string, or an older API

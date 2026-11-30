@@ -1486,3 +1486,61 @@ seat `groupBy` are one query each for the whole page). A deliberate N+1 (one eve
 per booking) turned 6 queries into 15 and failed the test.
 Revisit if: a slow query shows up in production, search gets slow (trigram index), or
 writes become the bottleneck.
+
+## 072 — Cache-Control: a short CDN cache for public GETs, no-store for everything else
+Date: 2026-11-26 (issue #91)
+**Problem:** the API sent no Cache-Control, so Vercel added `public, max-age=0,
+must-revalidate` to every answer through the rewrite, a 401 from `/auth/me` included.
+Vercel honours upstream `Cache-Control` on external rewrites (on by default for projects
+created after 6 Apr 2026), and its docs don't say a request with a `Cookie` header is never
+cached. So the API has to say, on every answer, who may keep it.
+**Options:** (1) leave it: nothing is cached today, but a future header could cache a private
+answer; (2) cache public GETs for minutes: fewer requests reach Render, but "seats left"
+would be minutes old, which decision 063 avoided in Redis; (3) (chosen) **default
+`private, no-store` for every `/api` answer (errors too), and a short CDN cache only on the
+public GETs:** `public, max-age=0, s-maxage=5, stale-while-revalidate=25` on the event
+list, search and one event.
+**Why:** private answers can never end up in a shared cache, whatever changes later. Public
+pages can be answered by Vercel's CDN for a few seconds (and while Render wakes up from a
+background refresh), and "seats left" is at most about 30 s old. That's only what's shown:
+a hold always counts seats in Postgres inside a transaction (decision 024), so nothing can be
+oversold. `max-age=0` means browsers always ask again; Vercel strips `s-maxage` and
+`stale-while-revalidate` before the browser sees them.
+**Not affected:** Server Components call Render directly (`API_URL`), not through Vercel's
+CDN, so the first page load doesn't use this cache; client-side "Load more" and search do.
+**Also in this PR:** the home page's loading skeleton now has the real page's shape (filter
+row and 6 cards instead of 3), because the footer moved when the list streamed in (CLS 0.05
+on desktop). Images: no raster images (the QR code is an SVG data URL, fonts use
+`next/font`), so nothing for `next/image` to do; if cover images are shown later, they should
+use `next/image` with `remotePatterns`.
+**Trade-off:** 5 s at the CDN saves little on a site this small; the gain is mostly the
+safety of explicit headers. Purging: dashboard purge on Hobby if ever needed.
+Revisit if: seats left must be live (decision 073) or traffic grows (longer `s-maxage` on the
+list, with a `Vercel-Cache-Tag` per event to purge on edit).
+Sources: https://vercel.com/docs/rewrites , https://vercel.com/docs/headers/cache-control-headers ,
+https://vercel.com/docs/caching/cdn-cache
+
+## 073 — Live "seats left" counter: not built; how I would build it
+Date: 2026-11-26 (issue #91)
+**Today:** seats left is fresh on every page load (never cached in Redis, decision 063; at
+most ~30 s at Vercel's CDN, decision 072), and the hold is the source of truth: it locks
+the event row and counts in a transaction, so the last seat can't be sold twice.
+**Options for a live counter:**
+(1) polling: the event page asks `GET /events/:id` every 10–30 s. Simplest, works through
+Vercel's rewrite and the CDN cache absorbs it; but every open tab keeps Render (and Neon)
+awake, which on free plans uses the monthly hours (decision 069)
+(2) Server-Sent Events: one long HTTP response per viewer, the API pushes
+`seatsLeft` when a hold, payment or expiry changes it. One-way, plain HTTP, reconnects by
+itself; needs a fan-out between API instances (Redis pub/sub, or Postgres LISTEN/NOTIFY on
+a direct connection, decision 050) and long-lived connections that Vercel's rewrite and
+Render's free plan aren't built for
+(3) WebSockets: two-way, which a counter doesn't need; more infrastructure
+**Chosen: not built.** On free plans it would keep the API and database awake all day, and
+the honest number is already shown on every load and checked at hold time.
+**How I'd build it at scale:** SSE from the API (or a small separate service) at a URL the
+browser calls directly, events published on a Redis channel when seats change, the page
+updating the number with a polite `aria-live` region that announces only meaningful
+changes (e.g. "5 seats left", "Sold out"), not every tick, and falling back to the value from
+the page load if the stream drops.
+Revisit if: real sales sell out fast enough that people see stale numbers and fail at hold
+time, or the API moves to an always-on plan.

@@ -1515,3 +1515,23 @@ counts SQL queries for 1 row and for 10 and expects the same number.
 **Interview line:** "An index is a sorted copy of some columns that lets Postgres jump to the
 rows it needs; I check with EXPLAIN ANALYZE on realistic data, and I test for N+1 by counting
 queries for 1 row and for many."
+
+## Cache-Control, layout shift and Core Web Vitals (#91, 26 Nov 2026)
+
+**Cache-Control says who may keep a copy:** `private` = only the browser, `no-store` = nobody,
+`public, s-maxage=5` = a shared cache (Vercel's CDN) for 5 s, `stale-while-revalidate=25` = it
+may serve the old copy for 25 s more while it fetches a new one. Default for our API is now
+`private, no-store`; only the public event list and event page are shared, briefly.
+
+**Why it matters behind a proxy:** Vercel's CDN follows our header on the rewrite. If a page
+about *me* were ever marked public, the next visitor could get my copy.
+
+**Core Web Vitals:** LCP = when the main content appears (≤ 2.5 s), CLS = how much the layout
+jumps (≤ 0.1), INP = how fast the page reacts to a click or key (≤ 200 ms). I measure them with
+Playwright and the browser's own PerformanceObserver (`node scripts/vitals.mjs`).
+
+**The shift I found:** the loading skeleton was shorter than the screen, so the footer was
+visible and jumped down when the events arrived. A skeleton should have the real page's shape.
+
+**Interview line:** "I default API responses to private, no-store and opt public GETs into a
+short CDN cache, so a personal response can never land in a shared cache."
