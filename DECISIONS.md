@@ -1601,7 +1601,7 @@ limit (Neon waking up), and one of them left 13 users and 10 events behind.
 **Options considered:**
 (1) the Neon dev URL as a GitHub secret: same database as local work, so a CI run and a
 local run delete each other's prefixed test data; cold starts; uses the free plan's 100
-compute-hours; secrets aren't given to PRs from forks or to Dependabot's PRs
+compute-hours; secrets aren't given to PRs from forks
 (2) a new Neon branch per CI run (Neon's API): isolated, but needs an API key secret, a
 create and delete step, and still has cold starts and compute-hours
 (3) **a Postgres service container in each job:** GitHub starts `postgres:18` next to the
@@ -1655,8 +1655,8 @@ runs, 20/20 each, no retries used.
 `STRIPE_SECRET_KEY`, the skip shows in the report, and it still runs locally. Gap: CI never
 checks that our call to Stripe's API still works
 (b) a Stripe test-mode key as a GitHub secret: tests the real call, but CI then depends on
-Stripe's network, secrets aren't given to fork PRs or Dependabot PRs (the test would skip
-there anyway), and the key would have to be kept safe like any other
+Stripe's network, secrets aren't given to PRs from forks (the test would skip there
+anyway), and the key would have to be kept safe like any other
 (c) `stripe-mock` (Stripe's official mock server): it's stateless and its answers are
 hard-coded fixtures; the README doesn't name Checkout sessions or webhooks and calls it a
 tool for "basic sanity checks". So the redirect to a real Checkout page can't happen; it
@@ -1669,6 +1669,21 @@ GitHub's standard runners); a formatting slip fails CI; one e2e test doesn't run
 it lands), required reviews from code owners, test splitting across machines, caching
 browsers and build output, a flaky-test dashboard with owners, and contract tests or a
 sandbox account for third parties like Stripe instead of skipping.
+**Automatic dependency updates: none (changed on 30 Nov, before merging).**
+*Problem:* dependencies get security fixes, and nothing tells me when one matters for this
+app. *Options considered:* (1) Dependabot (GitHub's own; I had it configured with every
+update grouped into one PR per folder a week); (2) Renovate (more options, e.g. automerge
+rules and a dashboard issue, but an app to install); (3) **none**: I update dependencies
+myself, at the start of each phase, with `npm outdated` and `npm audit` (never `npm audit
+fix --force`), and the change goes through CI like any other. *Choice and why:* (3). This
+is a solo portfolio project: weekly update PRs would mostly be noise I'd merge without
+reading, and the point of this repo is that I can explain every change in it. CodeQL stays
+(it scans our own code, not our dependencies). *Trade-off accepted:* a security fix in a
+dependency reaches this app only when I look, which could be weeks; nothing reminds me.
+*What changes at scale (in a team):* Dependabot or Renovate, so security fixes arrive as
+pull requests that CI has already tested, with security updates separate from routine
+version bumps, an owner who reviews them each week, and alerts for known vulnerabilities
+turned on (README, "Next steps in a team").
 
 ## 077 — Docker: an API image built and tested only in CI
 Date: 2026-11-30 (issue #93)
@@ -1693,8 +1708,8 @@ pass SIGTERM on. No migrations in the image (no Prisma CLI in it); Render runs t
 build step, as before.
 **Trade-off accepted:** the image is tested but not what production runs, so a difference
 between Render's Node runtime and the image can exist unnoticed. Node's version is now
-written in three places (Render, the Dockerfile, the CI workflow); Dependabot updates the
-Dockerfile only, within Node 22. No local `docker run`: problems with the image show up in
+written in three places (Render, the Dockerfile, the CI workflow), and I change all three
+together by hand. No local `docker run`: problems with the image show up in
 CI, a few minutes later than they would locally.
 **What changes at scale:** the image becomes the thing that's deployed: built once per
 commit, tagged with the commit hash, pushed to a registry, scanned for vulnerabilities, and

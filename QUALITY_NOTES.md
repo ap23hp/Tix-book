@@ -303,8 +303,7 @@ Testing approach, accessibility checks, known issues and things to review.
 - After the fix: 3 full parallel `npm test` runs, 230/230 each; no `*-test-` rows left in dev.
 
 ## CI, Docker and graceful shutdown (#93, 30 Nov 2026)
-- **Checked locally:** the workflow files parse (4 CI jobs, CodeQL, Dependabot's 4 update
-  sources). The drift check on dev: "No difference detected", exit 0; with a column added to
+- **Checked locally:** the workflow files parse (4 CI jobs, CodeQL). The drift check on dev: "No difference detected", exit 0; with a column added to
   `schema.prisma` on purpose (file copied, restored, checksum checked): exit 2. `prisma
   generate` works with no `DATABASE_URL` (as in the Docker build). `next build` succeeds
   with the API not running (no API calls at build time).

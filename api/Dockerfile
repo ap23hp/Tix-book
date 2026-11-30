@@ -4,7 +4,8 @@
 
 # ---- Build stage: everything needed to compile ----
 # Same Node version as Render's NODE_VERSION (decision 054). An exact tag, so
-# a rebuild next month gets the same Node; Dependabot proposes updates.
+# a rebuild next month gets the same Node. Changed by hand, together with
+# Render's NODE_VERSION and the CI workflow's NODE_VERSION.
 FROM node:22.23.5-slim AS build
 WORKDIR /app
 

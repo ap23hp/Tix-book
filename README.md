@@ -206,6 +206,13 @@ npm run dev
 - **How it goes away:** a paid always-on instance (or a separate always-on worker). The API
   then never sleeps, reminders go out within seconds, and the wake-up workflow isn't needed.
 
+## Next steps in a team
+
+- **Automatic dependency updates.** This is a solo portfolio project, so I update dependencies
+  myself at the start of each phase and every change goes through CI. In a team I'd use
+  Dependabot or Renovate, so security fixes arrive as pull requests that CI has already
+  tested, with someone reviewing them every week (decision 076).
+
 ## How I'd scale email
 
 Phase 6 sends a few emails a day in sandbox mode. For real traffic I would:
