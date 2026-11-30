@@ -100,12 +100,13 @@ export function startJobs(
   return ready;
 }
 
-export async function stopJobs(): Promise<void> {
+// graceful: let a job that is being sent finish first, for up to timeoutMs.
+// pg-boss's own default is 30 s; shutdown passes less (decision 080).
+export async function stopJobs(timeoutMs = 30_000): Promise<void> {
   if (!ready) return;
   const boss = await ready;
   ready = undefined;
-  // graceful: let a job that is being sent finish first (up to 30 s)
-  await boss.stop({ graceful: true });
+  await boss.stop({ graceful: true, timeout: timeoutMs });
 }
 
 // The dead letter queue must exist before a queue can point at it.
