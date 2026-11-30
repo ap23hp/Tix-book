@@ -1536,3 +1536,28 @@ visible and jumped down when the events arrived. A skeleton should have the real
 **Interview line:** "Before caching a response, I check what's in it: our public event page
 includes live seats left, so it gets no-store; at scale I'd cache the event details and fetch
 the seat count separately."
+
+## Flaky tests: a test must own its data (#93, 30 Nov 2026)
+
+**Flaky test:** a test that sometimes passes and sometimes fails with the same code. It
+usually means the test depends on something it doesn't control: time, order, the network,
+or data another test changes.
+
+**What happened here:** a test took "the first event in the list" and asked for it by id. Jest
+runs test files at the same time, on one database. Often that first event belonged to another
+file, which deleted it in its cleanup between the two requests. Result: 404 instead of 200,
+about once in 3 runs.
+
+**The fix:** each test creates its own events (with a unique word in the title) and checks
+only those. Then nothing another file does can change the result, and the test also works
+on an empty database, which is what CI starts with.
+
+**Why not just retry:** a retry makes the red go away, but the cause stays. A real bug that
+fails sometimes would be hidden in the same way.
+
+**How I checked the fix:** I removed a filter in the route on purpose and saw the test fail,
+then restored the file and checked its checksum. Then 3 full parallel runs: 230/230 each.
+
+**Interview line:** "A flaky test usually depends on something it doesn't control; I make each
+test create and read only its own data, so it passes the same way in any order, in parallel,
+and on an empty CI database."

@@ -291,6 +291,17 @@ Testing approach, accessibility checks, known issues and things to review.
   `x-vercel-cache: MISS`.
 - Not fixed: mobile home CLS 0.043 and mobile event 0.02 (a different shift; within "good").
 
+## Flaky events test (#93, 30 Nov 2026)
+- Reproduced before the fix (output kept): `GET /api/v1/events/:id › returns one event with
+  seatsLeft` → expected 200, received 404, in 1 of 2 full runs (228/229).
+- Fix (decision 074): the two tests that read the whole list now create their own events
+  (published upcoming, draft, published past; one event for `/:id`) and read only those.
+- Breaking on purpose (`routes/events.ts` copied first, restored and checksum checked each
+  time): removing `status: "PUBLISHED"` failed "returns only published, upcoming events";
+  removing only the `startsAt > now` query filter failed nothing, because the route drops
+  started events again after the cache; removing both failed the same test.
+- After the fix: 3 full parallel `npm test` runs, 230/230 each; no `*-test-` rows left in dev.
+
 ## Open questions
 - **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066).
   Also not explained: Render stayed awake from 06:05:39 to 06:22:01 UTC with no wake-api run.
@@ -298,11 +309,16 @@ Testing approach, accessibility checks, known issues and things to review.
   decision 069).** About 4 of 13 slots ran, 0.5 to 2.3 hours late; GitHub delays and drops
   scheduled runs. Late and missed reminders are now logged. The 06:05–06:22 wake above is
   explained by other traffic: two wake-api runs found the API already awake (curl under 2 s).
-- **`events.test.ts`: 1 test failed once in a full `npm test` (26 Nov 2026), not reproduced.**
-  1 failure in 3 full parallel runs on #87's branch (which doesn't touch that file); it passed
-  alone and in the next 2 full runs (217/217). The failure text wasn't kept. Its list tests
-  search by their own tag, so the new reminder events can't appear in them. To check if it
-  happens again: keep the output (`npm test > file 2>&1`) and look at which test failed.
+- **`events.test.ts`: 1 test failed once in a full `npm test` (26 Nov 2026). Fixed in #93**
+  (decision 074): reproduced on 30 Nov, `GET /:id` read another file's event, which that file
+  deleted mid-test (404). See "Flaky events test" above.
+- **Cold dev database: 13 timeouts in one local run (30 Nov 2026), not fixed (local only).**
+  The first `npm test` after Neon's dev branch had been idle failed 13 tests on Jest's 5 s
+  limit (`query-count`, `dashboard`, `bookings`); the next run passed. `query-count.test.ts`
+  timed out in `beforeAll` while still inserting, so its `afterAll` hit a foreign-key error
+  and left 13 `querycount-test-` users and 10 events in dev; the next run's cleanup removed
+  them. CI uses a fresh local Postgres (decision 075), so this can't happen there. Locally: if
+  a first run times out, run it again before reading anything into the failures.
 - **API tests clean up each other's data when run in parallel (seen 26 Nov 2026). Fixed in
   #83:** new prefixes `ratelimit-test-` and `cache-test-`, and `test-prefixes.test.ts` fails
   if a file's prefix is the start of another file's. `auth.test.ts` deletes every `auth-test-` user, which includes `rate-limit.test.ts`'s

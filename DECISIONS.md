@@ -1554,3 +1554,38 @@ changes (e.g. "5 seats left", "Sold out"), not every tick, and falling back to t
 the page load if the stream drops.
 Revisit if: real sales sell out fast enough that people see stale numbers and fail at hold
 time, or the API moves to an always-on plan.
+
+## 074 — Tests check only data they created
+Date: 2026-11-30 (issue #93)
+**Problem:** `events.test.ts` failed about once in 3 full `npm test` runs. Reproduced on 30
+Nov: `GET /api/v1/events/:id › returns one event with seatsLeft` expected 200 and got 404.
+The test took the first event of the whole public list and then asked for it by id. Test
+files run in parallel on one database, and the soonest event often belonged to another file
+(`reminders`, `query-count`, `cache-headers` create events hours or days ahead), whose
+`afterAll` deleted it between the two requests. The list is also cached for up to 30 s, which
+widens that window. A second test ("only published, upcoming events") looped over whatever
+the list held, so on an empty database (CI, phase 8) it checked nothing and passed.
+**Options considered:**
+(1) retry failed tests (`jest.retryTimes`): hides the cause, and a real bug that fails
+sometimes would hide the same way
+(2) run test files one at a time (`--runInBand`): the overlap goes away, but the suite gets
+slower and parallel runs stop catching the cleanup bugs they caught before (#83)
+(3) give every test file its own database or schema: full isolation, but more setup (create,
+migrate, drop per worker) than this project needs today
+(4) **each test creates the data it checks**, with a unique tag in the title, and reads only
+that (search by the tag, or ask for its own id)
+**Choice and why:** (4). It fixes the cause, not the symptom: a test that reads only its own
+rows can't be broken by another file's setup or cleanup, and it works the same on the dev
+database and on an empty CI database. The other `describe` blocks in this file already did
+this; the two tests were the exceptions. A shape-only check of the unsearched list stays
+(status 200, `events` array, `nextCursor`), because that holds for any data.
+**Trade-off accepted:** more setup code per test, and the list rule is now tested through
+search (`?q=<tag>`), not through plain browsing. Both use the same query in
+`routes/events.ts`, so the rule is the same; the browse-only part (the cache) has its own
+tests in `event-cache.test.ts`. Breaking on purpose showed one more thing: the "upcoming"
+rule exists twice (in the query, and again after the cache), so removing only one of them
+changes nothing a user sees and no test fails; removing both fails this test.
+**What changes at scale:** with many people and a CI that runs many jobs at once, shared
+test data gets worse, not better. Common next steps: a database per CI job (a container,
+as in decision 075), a schema or transaction per test that is rolled back at the end, and
+a rule that any retried or flaky test is treated as a bug with an owner, not muted.
