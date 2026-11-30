@@ -37,19 +37,79 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
+// Every test checks events this file created, never "whatever is in the
+// database": other test files run at the same time and delete their own
+// events, and the CI database starts empty (decision 074).
+async function makeOrganiser(label: string) {
+  return prisma.user.create({
+    data: {
+      name: `Test ${label}`,
+      email: `events-test-${label}-${runId}@example.com`,
+      role: "ORGANISER",
+    },
+  });
+}
+
 describe("GET /api/v1/events", () => {
-  it("returns only published, upcoming events without meeting links", async () => {
+  // A unique word in every title, so the search only finds these events
+  const tag = `listtest${runId}`;
+
+  beforeAll(async () => {
+    const organiser = await makeOrganiser("list");
+    const base = {
+      description: "Created by a test",
+      category: "Music",
+      format: "ONLINE" as const,
+      meetingLink: "https://example.com/meet",
+      timezone: "Europe/London",
+      pricePence: 0,
+      seatLimit: 10,
+      organiserId: organiser.id,
+    };
+    await prisma.event.createMany({
+      data: [
+        {
+          ...base,
+          title: `${tag} published upcoming`,
+          status: "PUBLISHED",
+          startsAt: new Date("2031-03-01T19:00:00Z"),
+          endsAt: new Date("2031-03-01T21:00:00Z"),
+        },
+        {
+          ...base,
+          title: `${tag} draft upcoming`,
+          status: "DRAFT",
+          startsAt: new Date("2031-03-02T19:00:00Z"),
+          endsAt: new Date("2031-03-02T21:00:00Z"),
+        },
+        {
+          ...base,
+          title: `${tag} published past`,
+          status: "PUBLISHED",
+          startsAt: new Date("2020-03-01T19:00:00Z"),
+          endsAt: new Date("2020-03-01T21:00:00Z"),
+        },
+      ],
+    });
+  });
+
+  it("answers with a page of events and a cursor", async () => {
     const response = await request(app).get("/api/v1/events");
 
     expect(response.status).toBe(200);
     expect(Array.isArray(response.body.events)).toBe(true);
     expect(response.body).toHaveProperty("nextCursor");
+  });
 
-    for (const event of response.body.events) {
-      expect(event.status).toBe("PUBLISHED");
-      expect(new Date(event.startsAt).getTime()).toBeGreaterThan(Date.now());
-      expect(event).not.toHaveProperty("meetingLink");
-    }
+  it("returns only published, upcoming events without meeting links", async () => {
+    // Search uses the same rules as browsing (one query in routes/events.ts)
+    const response = await request(app).get(`/api/v1/events?q=${tag}`);
+
+    expect(response.status).toBe(200);
+    expect(
+      response.body.events.map((event: { title: string }) => event.title),
+    ).toEqual([`${tag} published upcoming`]);
+    expect(response.body.events[0]).not.toHaveProperty("meetingLink");
   });
 });
 
@@ -172,18 +232,36 @@ describe("GET /api/v1/events — pagination, search and filters", () => {
   });
 });
 describe("GET /api/v1/events/:id", () => {
-  it("returns one event with seatsLeft", async () => {
-    const list = await request(app).get("/api/v1/events");
-    const firstEvent = list.body.events[0];
+  let eventId = "";
 
-    const response = await request(app).get(`/api/v1/events/${firstEvent.id}`);
+  beforeAll(async () => {
+    const organiser = await makeOrganiser("detail");
+    const event = await prisma.event.create({
+      data: {
+        title: `detailtest${runId} one event`,
+        description: "Created by a test",
+        category: "Music",
+        format: "ONLINE",
+        meetingLink: "https://example.com/meet",
+        status: "PUBLISHED",
+        startsAt: new Date("2031-04-01T19:00:00Z"),
+        endsAt: new Date("2031-04-01T21:00:00Z"),
+        timezone: "Europe/London",
+        pricePence: 0,
+        seatLimit: 10,
+        organiserId: organiser.id,
+      },
+    });
+    eventId = event.id;
+  });
+
+  it("returns one event with seatsLeft", async () => {
+    const response = await request(app).get(`/api/v1/events/${eventId}`);
 
     expect(response.status).toBe(200);
-    expect(response.body.id).toBe(firstEvent.id);
-    expect(typeof response.body.seatsLeft).toBe("number");
-    expect(response.body.seatsLeft).toBeLessThanOrEqual(
-      response.body.seatLimit,
-    );
+    expect(response.body.id).toBe(eventId);
+    // No bookings yet: every seat is left
+    expect(response.body.seatsLeft).toBe(10);
   });
 
   it("returns 404 for an event that does not exist", async () => {
