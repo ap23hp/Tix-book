@@ -263,7 +263,7 @@ Testing approach, accessibility checks, known issues and things to review.
   Breaking on purpose (no default middleware) failed 3 tests. Checked by hand through the
   local Next rewrite: list 200 public, `/auth/me` 401 `private, no-store`.
 - `Skeletons.test.tsx`: loading status, 3 filter placeholders, 6 cards. Breaking on purpose
-  (back to 3 cards) failed 1 test. Web 189/189, API 225/225.
+  (back to 3 cards) failed 1 test. Web 189/189, API 225/225 (229/229 after rebasing on #90).
 - **Core Web Vitals** (`node scripts/vitals.mjs <base> 5`, headless Chromium, median of 5
   fresh visits; mobile = 4× CPU, 150 ms / 1.6 Mbit/s):
 
