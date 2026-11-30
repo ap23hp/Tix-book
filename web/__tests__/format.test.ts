@@ -17,13 +17,21 @@ describe("formatPrice", () => {
 describe("formatTimeRange", () => {
   it("shows GMT in winter", () => {
     expect(
-      formatTimeRange("2027-01-08T20:00:00.000Z", "2027-01-08T22:00:00.000Z", "Europe/London"),
+      formatTimeRange(
+        "2027-01-08T20:00:00.000Z",
+        "2027-01-08T22:00:00.000Z",
+        "Europe/London",
+      ),
     ).toBe("20:00 – 22:00 GMT");
   });
 
   it("shows BST in summer, one hour ahead of UTC", () => {
     expect(
-      formatTimeRange("2027-07-10T18:30:00.000Z", "2027-07-10T20:30:00.000Z", "Europe/London"),
+      formatTimeRange(
+        "2027-07-10T18:30:00.000Z",
+        "2027-07-10T20:30:00.000Z",
+        "Europe/London",
+      ),
     ).toBe("19:30 – 21:30 BST");
   });
 });

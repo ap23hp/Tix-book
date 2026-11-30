@@ -47,10 +47,9 @@ describe("EventFilters", () => {
     });
     act(() => jest.advanceTimersByTime(300));
 
-    expect(replace).toHaveBeenLastCalledWith(
-      "/?category=Music&format=ONLINE",
-      { scroll: false },
-    );
+    expect(replace).toHaveBeenLastCalledWith("/?category=Music&format=ONLINE", {
+      scroll: false,
+    });
   });
 
   it("Clear goes back to all events", () => {
