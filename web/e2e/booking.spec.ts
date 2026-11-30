@@ -5,6 +5,7 @@ import {
   holdSeats,
   sendPaidWebhook,
   signUp,
+  stripeKeySet,
   webhookSecret,
 } from "./helpers";
 
@@ -27,6 +28,11 @@ test("book seats, pay, and find the ticket on My tickets", async ({
   test.skip(
     !secret,
     "Stripe isn't set up (no STRIPE_WEBHOOK_SECRET in api/.env)",
+  );
+  // Skipped in CI on purpose: a known gap, decision 076
+  test.skip(
+    !stripeKeySet(),
+    "No Stripe test key (STRIPE_SECRET_KEY): Pay needs a real Checkout session",
   );
   const title = `E2E booking ${randomUUID().slice(0, 8)}`;
   // The organiser works through `request`; the attendee is this browser page
