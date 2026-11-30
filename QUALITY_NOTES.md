@@ -274,14 +274,21 @@ Testing approach, accessibility checks, known issues and things to review.
 | Production, before (26 Nov) | 704 ms / 0.05 / 32 ms | 604 ms / 0.004 | 1388 ms / 0.042 / 40 ms | 1352 ms / 0 |
 | Local prod build, before (`main`'s skeleton) | 452 ms / **0.07** / 48 ms | 404 ms / 0 | 1052 ms / 0.043 / 72 ms | 956 ms / 0.02 |
 | Local prod build, after (this branch) | 500 ms / **0** / 64 ms | 412 ms / 0 | 996 ms / 0.043 / 80 ms | 964 ms / 0.02 |
+| **Production, after (30 Nov, `486e117`)** | 804 ms / **0** / 32 ms | 720 ms / 0.004 | 1568 ms / 0.042 / 56 ms | 1424 ms / 0 |
 
 - What it says: every number was already "good" (LCP ≤ 2.5 s, CLS ≤ 0.1, INP ≤ 200 ms). The
   skeleton fix removes the desktop home shift (0.07 → 0). LCP and INP differences between
   runs are noise (tens of ms). Local and production can't be compared with each other (no
   network to Vercel and Render locally).
-- "After" on production wasn't measured: Vercel Previews need a Vercel login (302), and they
-  call the production API, which only gets the new headers on merge. To do after merge: the
-  same script against https://tix-book.vercel.app.
+- Production "after" (30 Nov, after #92 deployed): desktop home CLS 0.05 → **0**, as the local
+  builds predicted. LCP is ~100–200 ms higher than on 26 Nov on every page, including the
+  event page the change didn't touch, so I read it as network and Render noise between days,
+  not the change (the CDN cache was never on the first page load: Server Components call
+  Render directly). Everything is still "good". Previews couldn't be measured (Vercel login,
+  302).
+- Production headers after deploy (30 Nov, read-only `curl`): `/api/v1/events`, `?q=a`, one
+  event → 200 `private, no-store`; `/auth/me` → 401 `private, no-store`; all
+  `x-vercel-cache: MISS`.
 - Not fixed: mobile home CLS 0.043 and mobile event 0.02 (a different shift; within "good").
 
 ## Open questions
