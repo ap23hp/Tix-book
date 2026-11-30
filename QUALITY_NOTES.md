@@ -302,6 +302,28 @@ Testing approach, accessibility checks, known issues and things to review.
   started events again after the cache; removing both failed the same test.
 - After the fix: 3 full parallel `npm test` runs, 230/230 each; no `*-test-` rows left in dev.
 
+## CI, Docker and graceful shutdown (#93, 30 Nov 2026)
+- **Checked locally:** the workflow files parse (4 CI jobs, CodeQL, Dependabot's 4 update
+  sources). The drift check on dev: "No difference detected", exit 0; with a column added to
+  `schema.prisma` on purpose (file copied, restored, checksum checked): exit 2. `prisma
+  generate` works with no `DATABASE_URL` (as in the Docker build). `next build` succeeds
+  with the API not running (no API calls at build time).
+- **Not checkable locally** (no Docker on this laptop, decision 077): the image build, the
+  container checks, and the service-container runs. They're checked by the first CI run.
+- **e2e against the production build** (`CI=1`, the dev database, as local e2e always ran):
+  3 runs, 20/20 each, 54–84 s, no retries used. The flaky `scan.spec.ts` failures were
+  both on a cold dev server; 3 clean runs are evidence, not proof (it failed 1 in 3–5 runs
+  before). In CI one more test skips: the real-Stripe pay test (decision 076).
+- **Graceful shutdown tests** (5, no database): order, second signal, failing step, deadline,
+  and a real HTTP server where a slow request gets its answer before close finishes. Broken
+  on purpose 4 times (file copied, restored, checksum checked each time): close not
+  waiting → 1 failed; jobs before requests → 4 failed; no deadline exit → 1 failed; a failed
+  step stopping the rest → 1 failed.
+- **`[proxy]` diagnostics removed:** full `npm test` after removal: 24 suites, 230/230.
+- Render's docs (read 30 Nov): SIGTERM, then SIGKILL after the shutdown delay (default 30 s,
+  `maxShutdownDelaySeconds` 1–300). Not stated: whether a free instance's spin-down sends
+  SIGTERM. Not checked yet: the shutdown lines in Render's logs after the next deploy.
+
 ## Open questions
 - **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066). The
   log was removed in #93 once `TRUST_PROXY_HOPS` was set, so this stays unexplained.
