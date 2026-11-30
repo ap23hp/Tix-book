@@ -1290,6 +1290,8 @@ Revisit if: the lines still don't appear after this deploy, or once `TRUST_PROXY
 **Update (26 Nov, after #80):** the lines did appear after the 9543164 deploy (07:04 UTC):
 through Vercel `entries=4`, direct `entries=3`, and `loopback=true` on every request. Why
 they were missing the first time is still not known.
+**Closed (30 Nov, #93):** `TRUST_PROXY_HOPS=3` was set from these lines (067), so the log
+and the "armed" line were removed (`lib/proxy-log.ts` and its test).
 
 ## 067 — Correcting 064: loopback is exempt from rate limits only when asked for
 Date: 2026-11-26 (issue #81)

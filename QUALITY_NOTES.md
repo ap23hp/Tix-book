@@ -303,7 +303,8 @@ Testing approach, accessibility checks, known issues and things to review.
 - After the fix: 3 full parallel `npm test` runs, 230/230 each; no `*-test-` rows left in dev.
 
 ## Open questions
-- **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066).
+- **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066). The
+  log was removed in #93 once `TRUST_PROXY_HOPS` was set, so this stays unexplained.
   Also not explained: Render stayed awake from 06:05:39 to 06:22:01 UTC with no wake-api run.
 - **wake-api schedule is irregular (seen 26 Nov 2026): kept as a known limitation (#87,
   decision 069).** About 4 of 13 slots ran, 0.5 to 2.3 hours late; GitHub delays and drops
