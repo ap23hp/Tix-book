@@ -1,0 +1,56 @@
+# Dependabot opens PRs that update dependencies, once a week (Monday). Each
+# PR goes through CI like any other, so an update that breaks something
+# shows up red before it can be merged. Minor and patch updates are grouped
+# into one PR per folder to keep the noise down; major updates come one by
+# one, because they're the ones that can need code changes.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /api
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(api)"
+    groups:
+      api-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(web)"
+    groups:
+      web-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The actions our workflows use (checkout, setup-node, codeql...)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The Node image in api/Dockerfile. Only within Node 22: a new major
+  # version is a decision (Render's NODE_VERSION, "engines", the CI's
+  # NODE_VERSION must move together, decision 054), not a weekly update.
+  - package-ecosystem: docker
+    directory: /api
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "chore(api)"
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
