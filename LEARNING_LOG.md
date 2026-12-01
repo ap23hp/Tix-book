@@ -1662,3 +1662,24 @@ fixed with a new migration, not an undo.
 **Interview line:** "Migrations are forward-only and backwards-compatible, expand then
 contract, so rolling back is just redeploying the previous version; I never roll back the
 schema."
+
+## Testing a race with a barrier (#96, 1 Dec 2026)
+
+**What failed:** the optimistic-locking lab test expected some request to retry. On my laptop
+(Neon, ~20 ms a query) 15 requests always overlapped. In CI (Postgres on localhost, ~0.1 ms)
+each transaction could finish before the next one read anything, so nobody conflicted.
+
+**When a conflict happens:** only if two transactions both read the version before either
+writes. Then the second write matches 0 rows and has to retry.
+
+**Barrier:** a meeting point. Each caller waits until N callers have arrived, then all go on
+together. The lab function got an optional `afterRead` hook (between the read and the
+write); the test passes a barrier there, so 5 transactions read the same version before any
+writes. One wins, the other 4 must retry: every time, on any machine.
+
+**Size it to what can really run at once:** the pool has 5 connections, so a barrier of 15
+would wait forever. And its safety timer is cleared afterwards, so it can't keep Jest alive.
+
+**Interview line:** "To test a race deterministically, I don't hope for timing: I put a
+barrier between the read and the write, so every transaction reads the same version before
+any of them writes."

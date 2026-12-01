@@ -334,6 +334,23 @@ Testing approach, accessibility checks, known issues and things to review.
   camera reads the same QR again after 4 s), with reduced motion and scroll anchoring off.
 - `booking.spec.ts:23` (real Stripe Checkout) is skipped in CI on purpose in both runs
   (no `STRIPE_SECRET_KEY`, decision 076).
+- **Third CI run on #96 (1 Dec):** `web`, `e2e` (phone fix confirmed), `api-docker` passed;
+  `api` failed: `locking-lab.test.ts:109`, max attempts 1 (expected > 1); the oversell checks
+  passed. Cause: the test hoped for contention. A version conflict needs two transactions to
+  read before either writes; against Neon (~20 ms a query) the 15 requests always overlapped,
+  against CI's local Postgres (~0.1 ms) each could finish before the next read, and only 5
+  run at once anyway (pool of 5, decision 070). Fix (test and lab code only, production
+  booking code untouched): an optional `afterRead` hook in the lab function and a barrier in
+  the test, so the first 5 transactions all read the same version before any writes. The
+  15-request test now asserts ≥ 4 requests needed more than one attempt (counted on every
+  request: a retried one can still lose to a queued request and be "sold out", so "a winner
+  retried" couldn't be guaranteed there); a new 2-request test asserts attempts exactly
+  `[1, 2]` and both booked. Breaking on purpose (`MAX_ATTEMPTS = 1`, file copied, restored,
+  checksum checked): 2 tests fail (3 booked instead of 5; the 2-request test). Locally 50
+  runs of the file: 50/50; full API suite 231/231. Not reproducible locally without CI's
+  fast database, so the next CI run is the real check.
+- **Separate, not fixed in #96:** "A worker process has failed to exit gracefully" in every CI
+  run of the API tests (#97).
 - **e2e against the production build** (`CI=1`, the dev database, as local e2e always ran):
   3 runs, 20/20 each, 54–84 s, no retries used. The flaky `scan.spec.ts` failures were
   both on a cold dev server; 3 clean runs are evidence, not proof (it failed 1 in 3–5 runs
