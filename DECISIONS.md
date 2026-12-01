@@ -1698,19 +1698,35 @@ to learn what an image is
 but it's a Render setting change, and its free plan already builds from the repo
 **Choice and why:** (2). The `api-docker` job builds the image on every PR and checks it
 like a user of it would: it starts against a real Postgres, Docker's `HEALTHCHECK` reports
-healthy, it runs as the `node` user (not root), TypeScript isn't in it (no dev
-dependencies), and `docker stop` ends with exit code 0 (graceful shutdown, 080). The image:
-a build stage (install everything, `prisma generate`, `tsc`, `npm prune --omit=dev`) and a
-final stage with only `package.json`, the production `node_modules` and `dist`;
-`node:22.23.5-slim`, the same version as Render's `NODE_VERSION` (this revisits 054: the
-image pins the version itself); started with `node`, not `npm start`, because npm doesn't
-pass SIGTERM on. No migrations in the image (no Prisma CLI in it); Render runs them in its
-build step, as before.
+healthy, it runs as the `node` user (not root), neither TypeScript nor the Prisma CLI is in
+it (the size of `node_modules` is printed), the app's modules and argon2's native binding
+load inside the container (Linux, where it runs), and `docker stop` ends with exit code 0
+(graceful shutdown, 080). The image: a build stage (install everything, `prisma generate`,
+`tsc`, `npm prune --omit=dev --omit=optional`) and a final stage with only `package.json`,
+the production `node_modules` and `dist`; `node:22.23.5-slim`, the same version as Render's
+`NODE_VERSION` (this revisits 054: the image pins the version itself); started with `node`,
+not `npm start`, because npm doesn't pass SIGTERM on.
+**No Prisma CLI in the image, on purpose.** A CLI that can run migrations against whatever
+`DATABASE_URL` the container has doesn't belong in the app's container, and it's ~260 MB of
+tooling. So if this image were ever deployed, migrations would run as a **separate release
+step** (a one-off job with the CLI, before the new image takes traffic), not from the app
+container. Render is unaffected: it builds from source and runs `prisma migrate deploy` in
+its build step, as before.
+**Found by CI on the first run (#96):** `npm prune --omit=dev` left TypeScript and the Prisma
+CLI in the image. `@prisma/client` (a production dependency) lists `prisma` and `typescript`
+as *optional peer dependencies*; since both are also our devDependencies, npm marks them and
+~120 packages they pull in as `devOptional`, and `--omit=dev` alone keeps those. Adding
+`--omit=optional` took `node_modules` from 384 MB to 124 MB (measured on a copy). It also
+drops every other optional dependency; today the only one is `pg-cloudflare` (Cloudflare
+Workers only). Rejected: deleting named folders (breaks silently when Prisma changes what it
+pulls in) and loosening the check (it found a real problem).
 **Trade-off accepted:** the image is tested but not what production runs, so a difference
 between Render's Node runtime and the image can exist unnoticed. Node's version is now
 written in three places (Render, the Dockerfile, the CI workflow), and I change all three
 together by hand. No local `docker run`: problems with the image show up in
-CI, a few minutes later than they would locally.
+CI, a few minutes later than they would locally. `--omit=optional` means a future
+production package that needs an optional dependency at runtime would be missing it; the
+in-container smoke step catches that only if the module loads when the app starts.
 **What changes at scale:** the image becomes the thing that's deployed: built once per
 commit, tagged with the commit hash, pushed to a registry, scanned for vulnerabilities, and
 the exact same image goes to staging and production (rollback = run the previous tag).

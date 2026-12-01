@@ -309,6 +309,14 @@ Testing approach, accessibility checks, known issues and things to review.
   with the API not running (no API calls at build time).
 - **Not checkable locally** (no Docker on this laptop, decision 077): the image build, the
   container checks, and the service-container runs. They're checked by the first CI run.
+- **First CI run on #96 (30 Nov):** `api`, `web`, `e2e`, CodeQL passed. `api-docker` failed
+  at "Has no dev dependencies": typescript was in the image (it had become healthy and ran
+  as uid 1000; the SIGTERM step was skipped). Cause: `@prisma/client`'s optional peer
+  dependencies are `devOptional`, kept by `--omit=dev` (decision 077). Checked on a copy
+  (Windows): `--omit=dev` 384 MB with typescript and prisma; `--omit=dev --omit=optional`
+  124 MB without them; `dist/app.js` and `dist/lib/jobs.js` load and argon2 hashes. Fix:
+  `--omit=optional`, the check also fails on the Prisma CLI and prints the size, and a new
+  step loads the app and runs argon2 inside the (Linux) container.
 - **e2e against the production build** (`CI=1`, the dev database, as local e2e always ran):
   3 runs, 20/20 each, 54–84 s, no retries used. The flaky `scan.spec.ts` failures were
   both on a cold dev server; 3 clean runs are evidence, not proof (it failed 1 in 3–5 runs

@@ -1611,6 +1611,23 @@ pass it on, so the app would never hear it and would be killed after the timeout
 dev dependencies; CI builds it, waits for its health check and checks that it stops
 cleanly."
 
+**What CI caught (#96):** the first run failed: "typescript is in the image".
+`npm ls typescript --omit=dev` showed why: `@prisma/client` (needed in production) lists
+`prisma` and `typescript` as *optional peer dependencies*. They're also our dev
+dependencies, so npm marks them `devOptional` ("dev AND optional"), and `npm prune
+--omit=dev` keeps anything that is also optional. With `--omit=optional` too, the image's
+`node_modules` went from 384 MB to 124 MB, and the Prisma CLI is gone. The check now also
+fails on `node_modules/prisma`, prints the size, and a new step loads the app inside the
+container, because my local test ran on Windows and the image is Linux.
+
+**`devOptional`:** a package that is a dev dependency of my project AND an optional
+dependency of a production package. Only `--omit=dev --omit=optional` together remove it.
+
+**Interview line:** "My image check caught dev tooling in production: an optional peer
+dependency of the Prisma client made npm keep TypeScript and the Prisma CLI; pruning optional
+dependencies too cut node_modules by two thirds, and CI now loads the app inside the
+container to prove nothing it needs went missing."
+
 ## Graceful shutdown (#93, 30 Nov 2026)
 
 **Signals:** SIGTERM = "please stop" (Render sends it before a deploy replaces the instance);
