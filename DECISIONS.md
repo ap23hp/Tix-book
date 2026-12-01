@@ -1825,3 +1825,79 @@ late, not lost). New code in the start-up path that every deploy runs.
 check first ("draining"), wait for the balancer to stop sending traffic, then close; long
 jobs are made resumable or split up; the shutdown delay is tuned to the slowest request and
 job; deploys roll one instance at a time.
+
+## 081 — No deploy gate: Render deploys `main` without waiting for CI (known limitation)
+Date: 2026-12-01 (issue #98)
+**Problem:** Render deploys every commit on `main` straight away ("On Commit"), while CI on
+`main` runs at the same time; nothing makes the deploy wait for the result. The PR's checks
+passed, but on the PR's own branch: with "require branches to be up to date" off (082), a
+squash merge can put the PR on top of a `main` that moved since, a combination CI never
+tested. And Render's build runs `prisma migrate deploy`, so a migration in that commit
+reaches the production database before CI on `main` reports. Seen on the first run on
+`main` (`a1a4aca`, 1 Dec): CI passed, but Render was already building in parallel.
+**Options considered:**
+(A) **document it, change nothing**
+(B) Render's Auto-Deploy "After CI Checks Pass" (service Settings): Render deploys only if
+*all* checks on the commit pass; one failing check, or zero checks, means no deploy
+(render.com/docs/deploys, read 30 Nov). The docs don't say whether only required checks
+count (CodeQL would also be waited for) or whether it's on the free plan; not checked.
+(C) the ruleset's "require branches to be up to date" (`strict_required_status_checks_policy:
+true`): a PR can only merge once it includes the latest `main` and its checks passed on that,
+so the tested combination is the one that lands. Costs an "update branch" and a full CI run
+whenever `main` moved.
+**Choice and why:** (A). This is a solo project with one PR open at a time, and I rebase a
+PR on `main` before merging it, so `main` almost never moves under a PR: the combination
+that lands is in practice the one CI tested. No setting is changed; Render stays on "On
+Commit", the ruleset stays as in 082.
+**Trade-off accepted:** a broken merge combination could reach production, including a
+migration (which can't be rolled back, 079), before CI on `main` reports red. CI on `main`
+still runs, so I'd find out within minutes, but after the deploy, not before it.
+**What would change my mind (and what changes at scale):** more than one PR open at a time,
+or a second person merging. Then (B): Render waits for CI on `main`, so a red `main` is never
+deployed (with a check that it works on the plan in use and which checks it waits for). In a
+team, also a merge queue (each PR tested on top of the latest `main` before it lands) and
+migrations as their own release step before the new code takes traffic (077).
+
+## 082 — `main` is protected by a repository ruleset
+Date: 2026-12-01 (issue #98)
+**Problem:** CI (076) only reports. Nothing stopped a push straight to `main`, a merge with
+a red check, a force push that rewrites history, or deleting `main`. Render deploys every
+commit on `main` ("On Commit"), so any of those reaches production. "I always open a PR"
+was a habit, not a rule.
+**Options considered:**
+(1) discipline only: no setup, but one tired evening is enough
+(2) classic branch protection (Settings → Branches): works, but one rule set per branch
+pattern, and GitHub now points new setups to rulesets
+(3) **a repository ruleset** (Settings → Rules → Rulesets), created with the REST API
+(`POST /repos/{owner}/{repo}/rulesets`): several rules in one named object that can be
+switched between active and disabled, listed per branch by `GET /rules/branches/main`, and
+the same model GitHub uses for organisation-wide rules
+For the bypass list: (a) let repository admins (me) bypass, or (b) **nobody**.
+**Choice and why:** (3) with (b). Ruleset "protect main" (id 28485607), enforcement active,
+target the default branch (`~DEFAULT_BRANCH`, so it follows a rename):
+- block deletion; block force pushes (`non_fast_forward`)
+- require a pull request with 0 approvals: every change goes through a PR, so it gets CI
+  and leaves a reviewable record, but I can merge my own (an approval from myself proves
+  nothing)
+- required status checks `api`, `web`, `api-docker`, `e2e`, pinned to the GitHub Actions
+  app (`integration_id` 15368). Pinned, so a check with the same name from another app
+  can't turn it green; Vercel (app 8329) and CodeQL are not required (076)
+- "require branches to be up to date" off (`strict_required_status_checks_policy: false`):
+  only I merge, so `main` rarely moves under an open PR, and turning it on would mean an
+  extra "update branch" and a full CI run for every merge
+- empty bypass list: the rules apply to me too. A rule I can skip "just this once" is the
+  habit from option (1) again; the point is that red code can't reach Render.
+GitHub filled in two defaults I didn't send: all three merge methods stay allowed (I use
+squash), and `require_extra_approval_for_unattributed_changes: true` (a preview feature).
+**Trade-off accepted:** no direct push for an urgent one-line fix: it waits for a PR and
+four jobs (a few minutes). If GitHub Actions itself is down, nothing can merge; the way out
+is to switch the ruleset to disabled in Settings, which is a visible, deliberate step, then
+back. Dependabot isn't used (076), so no bot needs to bypass. The required check names are
+the job ids in `ci.yml`: renaming a job without updating the ruleset blocks every PR.
+**What changes in a team:** at least 1 required approval, with "dismiss stale approvals on
+push" and "require approval of the most recent push", so nobody merges code no one else saw;
+code owners for sensitive folders (payments, auth, migrations); review threads resolved
+before merge; a merge queue instead of "up to date" (each PR tested on top of the latest
+`main` without everyone rebasing); squash as the only merge method; a bypass list that names
+a role (e.g. a release manager) or a deploy bot, never everyone with admin; and
+organisation-level rulesets so every repository gets the same baseline.
