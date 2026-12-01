@@ -1,0 +1,48 @@
+# CodeQL: GitHub's code scanner. It reads the code (no build needed for
+# JavaScript/TypeScript) and looks for security bugs such as injection,
+# unsafe redirects or secrets in logs. Findings appear under Security →
+# Code scanning, and on the PR that adds them. Free for public repositories.
+#
+# Not a required check (decision 076): it takes a few minutes, and its
+# findings need a person to judge them rather than blocking every merge.
+name: CodeQL
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Weekly as well, because new queries can find old problems
+  schedule:
+    - cron: "41 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # To upload the results to the Security tab
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # javascript-typescript: api/ and web/; actions: our workflow files
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

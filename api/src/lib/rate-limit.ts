@@ -41,8 +41,8 @@ export const LOGIN_BACKOFF = {
 // local development and local e2e runs set it in api/.env, and the tests set
 // it in jest.setup-env.js. Missing or anything else → limits apply.
 // It must be opt-in: on Render every request arrives from Render's proxy on
-// loopback ("[proxy] ... loopback=true"), so an exemption that is on by
-// default switched every limit off in production (decision 067).
+// loopback (seen in the request logs of decision 066), so an exemption that
+// is on by default switched every limit off in production (decision 067).
 export function exemptLoopbackFromEnv(value: string | undefined): boolean {
   return value?.trim() === "true";
 }

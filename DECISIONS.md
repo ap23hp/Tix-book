@@ -1048,6 +1048,22 @@ only ~24 px from the bottom of an 844 px screen: a longer message (e.g. a long e
 smaller phone could push it partly off screen.
 Revisit if: a phone shorter than ~740 px clips the result (then make the video smaller on
 short screens, e.g. `max-h-[50dvh]`).
+**Update (1 Dec, #96): the result's space is reserved while the camera is on.** CI's e2e
+showed the result at 719–847 on an 844 px screen (3 px off). The page is scrolled to the
+bottom when the camera starts; then "Starting the camera…" (28 px) disappears and the
+browser pulls the scroll back 28 px; the result is added later, below the fold. Locally it
+passed because Chromium's scroll anchoring scrolled forward again; Safari has no scroll
+anchoring, so an iPhone gets the failing layout. Options: (1) scroll the result into view
+when it arrives (moves the page on every scan); (2) **reserve the result's space**
+(`min-h-38`, 152 px) whenever the camera isn't off, so the scroll already includes it;
+(3) loosen the test (hides it). Chose (2). 152 px is the tallest result, "Already used"
+(3 lines of detail), measured with the real fonts at phone width: turning someone away
+matters most at the door, so the reserve fits it, not just "Valid" (128 px). Now the result
+area is at 567–719 on 390 × 844, the page doesn't grow when a result appears, and the
+camera, button and result fit down to ~590 px of visible height (room for browser bars).
+Trade-off: an empty 152 px space under the camera until the first scan; a request error
+or a future longer text could still be taller. The phone e2e now runs with scroll anchoring
+off and reduced motion, so it checks what an iPhone shows instead of winning a race.
 
 ## 060 — Phase 7: measure before caching
 Date: 2026-11-25
@@ -1290,6 +1306,8 @@ Revisit if: the lines still don't appear after this deploy, or once `TRUST_PROXY
 **Update (26 Nov, after #80):** the lines did appear after the 9543164 deploy (07:04 UTC):
 through Vercel `entries=4`, direct `entries=3`, and `loopback=true` on every request. Why
 they were missing the first time is still not known.
+**Closed (30 Nov, #93):** `TRUST_PROXY_HOPS=3` was set from these lines (067), so the log
+and the "armed" line were removed (`lib/proxy-log.ts` and its test).
 
 ## 067 — Correcting 064: loopback is exempt from rate limits only when asked for
 Date: 2026-11-26 (issue #81)
@@ -1554,3 +1572,256 @@ changes (e.g. "5 seats left", "Sold out"), not every tick, and falling back to t
 the page load if the stream drops.
 Revisit if: real sales sell out fast enough that people see stale numbers and fail at hold
 time, or the API moves to an always-on plan.
+
+## 074 — Tests check only data they created
+Date: 2026-11-30 (issue #93)
+**Problem:** `events.test.ts` failed about once in 3 full `npm test` runs. Reproduced on 30
+Nov: `GET /api/v1/events/:id › returns one event with seatsLeft` expected 200 and got 404.
+The test took the first event of the whole public list and then asked for it by id. Test
+files run in parallel on one database, and the soonest event often belonged to another file
+(`reminders`, `query-count`, `cache-headers` create events hours or days ahead), whose
+`afterAll` deleted it between the two requests. The list is also cached for up to 30 s, which
+widens that window. A second test ("only published, upcoming events") looped over whatever
+the list held, so on an empty database (CI, phase 8) it checked nothing and passed.
+**Options considered:**
+(1) retry failed tests (`jest.retryTimes`): hides the cause, and a real bug that fails
+sometimes would hide the same way
+(2) run test files one at a time (`--runInBand`): the overlap goes away, but the suite gets
+slower and parallel runs stop catching the cleanup bugs they caught before (#83)
+(3) give every test file its own database or schema: full isolation, but more setup (create,
+migrate, drop per worker) than this project needs today
+(4) **each test creates the data it checks**, with a unique tag in the title, and reads only
+that (search by the tag, or ask for its own id)
+**Choice and why:** (4). It fixes the cause, not the symptom: a test that reads only its own
+rows can't be broken by another file's setup or cleanup, and it works the same on the dev
+database and on an empty CI database. The other `describe` blocks in this file already did
+this; the two tests were the exceptions. A shape-only check of the unsearched list stays
+(status 200, `events` array, `nextCursor`), because that holds for any data.
+**Trade-off accepted:** more setup code per test, and the list rule is now tested through
+search (`?q=<tag>`), not through plain browsing. Both use the same query in
+`routes/events.ts`, so the rule is the same; the browse-only part (the cache) has its own
+tests in `event-cache.test.ts`. Breaking on purpose showed one more thing: the "upcoming"
+rule exists twice (in the query, and again after the cache), so removing only one of them
+changes nothing a user sees and no test fails; removing both fails this test.
+**What changes at scale:** with many people and a CI that runs many jobs at once, shared
+test data gets worse, not better. Common next steps: a database per CI job (a container,
+as in decision 075), a schema or transaction per test that is rolled back at the end, and
+a rule that any retried or flaky test is treated as a bug with an owner, not muted.
+
+## 075 — CI database: a throwaway Postgres container per job
+Date: 2026-11-30 (issue #93)
+**Problem:** the API tests need a real Postgres (row locks, transactions, pg-boss). Locally
+they use the Neon dev branch. CI needs a database too, and on 30 Nov the dev branch showed
+why sharing it is risky: the first run after it had been idle failed 13 tests on Jest's 5 s
+limit (Neon waking up), and one of them left 13 users and 10 events behind.
+**Options considered:**
+(1) the Neon dev URL as a GitHub secret: same database as local work, so a CI run and a
+local run delete each other's prefixed test data; cold starts; uses the free plan's 100
+compute-hours; secrets aren't given to PRs from forks
+(2) a new Neon branch per CI run (Neon's API): isolated, but needs an API key secret, a
+create and delete step, and still has cold starts and compute-hours
+(3) **a Postgres service container in each job:** GitHub starts `postgres:18` next to the
+job, waits for its health check, and deletes it afterwards
+**Choice and why:** (3). Every run starts from an empty database built by `prisma migrate
+deploy`, so the result depends only on the code in the PR. No secret, no network, no
+compute-hours, nothing shared with my laptop. Version 18, because Neon dev reports 18.7.
+**Trade-off accepted:** CI isn't Neon. Differences between plain Postgres and Neon (its
+pooler, cold starts, connection limits, extensions) aren't tested; that's what the dev
+branch and Vercel Previews still cover. An empty database also means tests must create
+their own data (decision 074), and e2e needs the seed run first.
+**What changes at scale:** the same pattern, plus a test database per test worker or per
+test (schemas or rolled-back transactions) so suites can run in parallel without prefixes;
+a nightly job against a real copy of the production setup (same provider, same pooler) to
+catch what the container can't; pinning the exact minor version Neon runs.
+
+## 076 — CI is the merge gate
+Date: 2026-11-30 (issue #93)
+**Problem:** until now "it works" meant my laptop: tests ran when I remembered, against a
+shared database, and nothing stopped a red change from reaching `main` (Render deploys
+`main` on every commit). I need a check that runs on every PR, the same way every time, and
+that `main` can require.
+**Options considered:**
+(1) one job that does everything: simple, but one slow part delays all feedback, and a red
+result doesn't say which part failed
+(2) **four jobs, one per thing that can break:** `api` (lint, format, build, migrations,
+drift check, tests), `web` (lint, format, tests, build), `api-docker` (image builds, starts,
+reports healthy, runs as non-root, has no dev dependencies, stops cleanly on SIGTERM), `e2e`
+(Playwright against the production build of the web app, the API and a seeded database)
+(3) path filters, so an API-only PR skips the web job: faster, but a required check that
+doesn't run never reports, and GitHub then waits for it forever
+**Choice and why:** (2), on every PR and every push to `main`, no path filters, no secrets.
+Each job id is the check name branch protection requires: `api`, `web`, `api-docker`,
+`e2e`. Settings for `main` (I click them): require those 4 checks; block force pushes and
+deletion; no required approvals (I work alone, so an approval would be me approving
+myself); "require branches to be up to date" off (only I merge, so `main` rarely moves under
+a PR). CodeQL and Vercel are not required: CodeQL's findings need a person to judge them,
+and the Vercel check depends on Vercel. `format:check` is included, after one commit that
+only formats (its hash is in `.git-blame-ignore-revs`, so `git blame` skips it).
+**e2e: an exception to 074.** In CI only, a failed e2e test is retried once. A browser test
+has more moving parts (two servers, a real browser) than a Jest test, and one slow moment
+shouldn't block a merge. The rule that keeps this honest: every retried test is reported as
+"flaky" (Playwright's list and GitHub reporters, which add a warning to the PR), and a
+flaky test is a bug to fix, not something to retry forever. Locally there are no retries.
+The known flaky one, `scan.spec.ts`, was investigated instead of relied on: both failures
+were on a cold dev server, which compiles each page on its first visit (once over 15 s). CI
+runs e2e against `next build` + `next start`, where nothing compiles during a visit: 3 local
+runs, 20/20 each, no retries used.
+**The real-Stripe e2e test** (Pay → the API creates a real Checkout session → Stripe's page):
+(a) **skip it in CI** (chosen for now, my call to revisit): the test skips when there's no
+`STRIPE_SECRET_KEY`, the skip shows in the report, and it still runs locally. Gap: CI never
+checks that our call to Stripe's API still works
+(b) a Stripe test-mode key as a GitHub secret: tests the real call, but CI then depends on
+Stripe's network, secrets aren't given to PRs from forks (the test would skip there
+anyway), and the key would have to be kept safe like any other
+(c) `stripe-mock` (Stripe's official mock server): it's stateless and its answers are
+hard-coded fixtures; the README doesn't name Checkout sessions or webhooks and calls it a
+tool for "basic sanity checks". So the redirect to a real Checkout page can't happen; it
+would only test that the request is well formed
+Everything after Stripe (the signed webhook, the waiting page, the ticket) is still tested
+in CI: the tests sign the webhook with a made-up secret that the API is given too.
+**Trade-off accepted:** every PR waits for 4 jobs (a few minutes; free on public repos with
+GitHub's standard runners); a formatting slip fails CI; one e2e test doesn't run in CI.
+**What changes at scale:** a merge queue (each PR tested on top of the latest `main` before
+it lands), required reviews from code owners, test splitting across machines, caching
+browsers and build output, a flaky-test dashboard with owners, and contract tests or a
+sandbox account for third parties like Stripe instead of skipping.
+**Automatic dependency updates: none (changed on 30 Nov, before merging).**
+*Problem:* dependencies get security fixes, and nothing tells me when one matters for this
+app. *Options considered:* (1) Dependabot (GitHub's own; I had it configured with every
+update grouped into one PR per folder a week); (2) Renovate (more options, e.g. automerge
+rules and a dashboard issue, but an app to install); (3) **none**: I update dependencies
+myself, at the start of each phase, with `npm outdated` and `npm audit` (never `npm audit
+fix --force`), and the change goes through CI like any other. *Choice and why:* (3). This
+is a solo portfolio project: weekly update PRs would mostly be noise I'd merge without
+reading, and the point of this repo is that I can explain every change in it. CodeQL stays
+(it scans our own code, not our dependencies). *Trade-off accepted:* a security fix in a
+dependency reaches this app only when I look, which could be weeks; nothing reminds me.
+*What changes at scale (in a team):* Dependabot or Renovate, so security fixes arrive as
+pull requests that CI has already tested, with security updates separate from routine
+version bumps, an owner who reviews them each week, and alerts for known vulnerabilities
+turned on (README, "Next steps in a team").
+
+## 077 — Docker: an API image built and tested only in CI
+Date: 2026-11-30 (issue #93)
+**Problem:** phase 8 asks for Docker: one image that runs the same everywhere, instead of
+"install the right Node, run these commands". Docker isn't installed on my laptop and I
+won't install it. Render runs the API with its own Node runtime today.
+**Options considered:**
+(1) install Docker Desktop locally: the usual way, but heavy on this laptop, and not needed
+to learn what an image is
+(2) **write the Dockerfile, build and test it only in GitHub Actions**, keep Render as it is
+(3) also switch Render to deploy the image: the image would be what runs in production,
+but it's a Render setting change, and its free plan already builds from the repo
+**Choice and why:** (2). The `api-docker` job builds the image on every PR and checks it
+like a user of it would: it starts against a real Postgres, Docker's `HEALTHCHECK` reports
+healthy, it runs as the `node` user (not root), neither TypeScript nor the Prisma CLI is in
+it (the size of `node_modules` is printed), the app's modules and argon2's native binding
+load inside the container (Linux, where it runs), and `docker stop` ends with exit code 0
+(graceful shutdown, 080). The image: a build stage (install everything, `prisma generate`,
+`tsc`, `npm prune --omit=dev --omit=optional`) and a final stage with only `package.json`,
+the production `node_modules` and `dist`; `node:22.23.5-slim`, the same version as Render's
+`NODE_VERSION` (this revisits 054: the image pins the version itself); started with `node`,
+not `npm start`, because npm doesn't pass SIGTERM on.
+**No Prisma CLI in the image, on purpose.** A CLI that can run migrations against whatever
+`DATABASE_URL` the container has doesn't belong in the app's container, and it's ~260 MB of
+tooling. So if this image were ever deployed, migrations would run as a **separate release
+step** (a one-off job with the CLI, before the new image takes traffic), not from the app
+container. Render is unaffected: it builds from source and runs `prisma migrate deploy` in
+its build step, as before.
+**Found by CI on the first run (#96):** `npm prune --omit=dev` left TypeScript and the Prisma
+CLI in the image. `@prisma/client` (a production dependency) lists `prisma` and `typescript`
+as *optional peer dependencies*; since both are also our devDependencies, npm marks them and
+~120 packages they pull in as `devOptional`, and `--omit=dev` alone keeps those. Adding
+`--omit=optional` took `node_modules` from 384 MB to 124 MB (measured on a copy). It also
+drops every other optional dependency; today the only one is `pg-cloudflare` (Cloudflare
+Workers only). Rejected: deleting named folders (breaks silently when Prisma changes what it
+pulls in) and loosening the check (it found a real problem).
+**Trade-off accepted:** the image is tested but not what production runs, so a difference
+between Render's Node runtime and the image can exist unnoticed. Node's version is now
+written in three places (Render, the Dockerfile, the CI workflow), and I change all three
+together by hand. No local `docker run`: problems with the image show up in
+CI, a few minutes later than they would locally. `--omit=optional` means a future
+production package that needs an optional dependency at runtime would be missing it; the
+in-container smoke step catches that only if the module loads when the app starts.
+**What changes at scale:** the image becomes the thing that's deployed: built once per
+commit, tagged with the commit hash, pushed to a registry, scanned for vulnerabilities, and
+the exact same image goes to staging and production (rollback = run the previous tag).
+Migrations move to their own step or job that runs before the new image takes traffic.
+
+## 078 — Uptime monitoring: no UptimeRobot
+Date: 2026-11-30 (issue #93)
+**Problem:** phase 8's plan included UptimeRobot for uptime checks. On free plans, a check
+is also traffic: Render's free API sleeps after 15 minutes without requests, and Neon's
+free compute suspends when idle (decision 069).
+**Options considered:**
+(1) UptimeRobot on the API's `/health` every 5 minutes: real uptime data, but it keeps
+Render awake 24/7 (~720 of the workspace's 750 free hours a month) and, if `/health` ever
+touched the database, Neon too (over the free 100 compute-hours, which suspends it)
+(2) UptimeRobot on a Vercel page that never calls the API: free and harmless, but it only
+tells me Vercel is up, which isn't where problems happen
+(3) **no uptime checker:** rely on what already exists: wake-api's run results (069), the
+late and missed reminder logs, and Sentry's error alerts (phase 8b)
+**Choice and why:** (3). An uptime check that changes the thing it measures (the API never
+sleeps) gives misleading data and costs the free hours the app needs. Downtime here would
+show up as errors (Sentry) or failed wake-api runs (an email from GitHub).
+**Trade-off accepted:** no alert when the API is down while nobody uses it, and no uptime
+percentage to quote. A cold start (up to a minute) looks like slowness, not downtime.
+**What changes at scale:** on an always-on plan, uptime checks from several regions against
+a health endpoint that checks its dependencies, alerting when 2+ regions fail, a public
+status page, and SLOs (e.g. 99.9 % of requests succeed) with alerts on the error budget.
+
+## 079 — Rollback and migrations: forward-only and backwards-compatible
+Date: 2026-11-30 (issue #93)
+**Problem:** a rollback means running older code. Render runs `prisma migrate deploy` in its
+build step, before the new code takes traffic, and the old code keeps serving until then.
+So for a while old code runs on the new schema, and after a rollback it runs on it for good.
+If a migration renames or drops a column the old code uses, both the deploy window and the
+rollback break.
+**Options considered:**
+(1) down migrations (undo scripts), run when rolling back: Prisma Migrate doesn't generate
+them, and undoing a dropped column can't bring its data back
+(2) restore a database backup on rollback: loses every booking made since the backup
+(3) **forward-only, backwards-compatible migrations ("expand, then contract"):** a change
+that would break old code is split over several deploys: add the new column (expand),
+deploy code that writes both and reads the new one, then remove the old column in a later
+deploy (contract), once no running or rollback-able code uses it
+**Choice and why:** (3). Each migration on its own is safe for the code before it, so
+rollback is only "redeploy the previous commit" (Render: Deploys → Rollback, or revert on
+`main`), and the schema is never rolled back. If a migration itself is wrong, the fix is a
+new migration. The drift check in CI (076) makes sure `schema.prisma` and the migrations
+agree. My rule: I stop before merging any PR that has a migration and check it's an expand
+or a contract, never both at once.
+**Trade-off accepted:** a rename takes 2–3 PRs instead of one, and old columns stay around
+for a while. Rolling back code doesn't undo data the new code wrote.
+**What changes at scale:** the same rule, enforced by tools: a migration linter that flags
+`DROP`/`RENAME`/`NOT NULL` without a default, locks checked on big tables (add indexes
+`CONCURRENTLY`), backfills done in batches by a job rather than in the migration, and
+point-in-time recovery for the rare real data disaster.
+
+## 080 — Graceful shutdown on SIGTERM
+Date: 2026-11-30 (issue #93)
+**Problem:** Render stops an instance by sending SIGTERM, then SIGKILL after its shutdown
+delay (default 30 s, configurable 1–300 s in render.yaml or the API). Our handler called
+`server.close()` without waiting and then exited at once, so a request in progress could be
+cut off mid-way; the Prisma pool was never closed; there was no deadline; Ctrl+C (SIGINT)
+wasn't handled. Render's docs don't say whether a free instance that spins down after 15
+minutes gets SIGTERM too; not confirmed.
+**Options considered:**
+(1) exit straight away on SIGTERM: simplest, cuts off requests and a job being sent
+(2) do nothing and let SIGKILL end it: the same, 30 s later
+(3) **stop in order, inside our own deadline:** close the server and wait for requests in
+progress, then stop pg-boss (it finishes the job it's running, up to 15 s), then close the
+Prisma pool, then exit 0; if anything hangs, exit 1 at 25 s, before Render's 30 s
+**Choice and why:** (3). The order follows what depends on what: a request can confirm a
+booking, which saves an email job (pg-boss) in a transaction (Prisma), so requests finish
+first and the pool closes last. pg-boss's own default wait is 30 s, the whole window, so
+it gets 15 s. Each step runs even if an earlier one failed. A second signal is ignored.
+SIGINT is handled the same way. In Docker the app is started with `node` (not `npm`), so the
+signal reaches it; CI checks that `docker stop` ends with exit code 0.
+**Trade-off accepted:** a request that takes longer than ~25 s is still cut off, and an
+email job that takes over 15 s to send is stopped (pg-boss retries it later, so it's sent
+late, not lost). New code in the start-up path that every deploy runs.
+**What changes at scale:** with several instances behind a load balancer: fail the health
+check first ("draining"), wait for the balancer to stop sending traffic, then close; long
+jobs are made resumable or split up; the shutdown delay is tuned to the slowest request and
+job; deploys roll one instance at a time.

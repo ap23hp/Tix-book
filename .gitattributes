@@ -1,0 +1,7 @@
+# Line endings: the repository stores LF, whatever each machine's Git
+# settings say (Git for Windows sets core.autocrlf=true system-wide).
+# "text=auto": Git decides what's text; binary files (images) are left alone.
+# "eol=lf": new checkouts write LF, also on Windows, the same as CI (Linux).
+# Files already checked out with CRLF keep working; Prettier accepts both
+# locally ("endOfLine": "auto" in .prettierrc).
+* text=auto eol=lf

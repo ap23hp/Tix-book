@@ -1,0 +1,12 @@
+# Keep the build context small and secret-free: Docker sends this folder to
+# the builder, and anything sent could end up in an image layer.
+node_modules
+dist
+src/generated
+src/tests
+.env
+.env.*
+*.log
+coverage
+Dockerfile
+.dockerignore

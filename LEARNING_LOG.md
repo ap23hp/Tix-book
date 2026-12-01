@@ -1536,3 +1536,150 @@ visible and jumped down when the events arrived. A skeleton should have the real
 **Interview line:** "Before caching a response, I check what's in it: our public event page
 includes live seats left, so it gets no-store; at scale I'd cache the event details and fetch
 the seat count separately."
+
+## Flaky tests: a test must own its data (#93, 30 Nov 2026)
+
+**Flaky test:** a test that sometimes passes and sometimes fails with the same code. It
+usually means the test depends on something it doesn't control: time, order, the network,
+or data another test changes.
+
+**What happened here:** a test took "the first event in the list" and asked for it by id. Jest
+runs test files at the same time, on one database. Often that first event belonged to another
+file, which deleted it in its cleanup between the two requests. Result: 404 instead of 200,
+about once in 3 runs.
+
+**The fix:** each test creates its own events (with a unique word in the title) and checks
+only those. Then nothing another file does can change the result, and the test also works
+on an empty database, which is what CI starts with.
+
+**Why not just retry:** a retry makes the red go away, but the cause stays. A real bug that
+fails sometimes would be hidden in the same way.
+
+**How I checked the fix:** I removed a filter in the route on purpose and saw the test fail,
+then restored the file and checked its checksum. Then 3 full parallel runs: 230/230 each.
+
+**Interview line:** "A flaky test usually depends on something it doesn't control; I make each
+test create and read only its own data, so it passes the same way in any order, in parallel,
+and on an empty CI database."
+
+## CI with GitHub Actions (#93, 30 Nov 2026)
+
+**CI (continuous integration):** every change is checked automatically, the same way, before
+it's merged. CD (continuous delivery/deployment) is the next step: what passes is deployed.
+
+**Workflow, job, step:** `.github/workflows/ci.yml` is a workflow. It has 4 jobs (`api`,
+`web`, `api-docker`, `e2e`). Each job runs on its own fresh Linux machine, at the same time
+as the others, and each one is a check on the PR. A job is a list of steps (check out,
+install Node, `npm ci`, lint, test, build); the first failing step makes it red.
+
+**Service container:** a container GitHub starts next to a job and deletes after it. Ours is
+`postgres:18` at `localhost:5432`: an empty database for every run, no secret needed.
+
+**Cache:** `setup-node` with `cache: npm` keeps npm's downloads between runs, keyed by a hash
+of `package-lock.json`. New lockfile → new key → fresh download. Only downloads are cached,
+never `node_modules` or build output.
+
+**Drift check:** after `migrate deploy`, `prisma migrate diff --from-config-datasource
+--to-schema prisma/schema.prisma --exit-code` compares the real database with the schema
+file. Exit 2 = someone changed `schema.prisma` without making a migration. I added a
+column on purpose to see it fail.
+
+**Interview line:** "Every PR runs four jobs in parallel (API, web, Docker image, end-to-end)
+against a throwaway Postgres, with no secrets, and `main` only accepts changes where all
+four are green."
+
+## Docker image (#93, 30 Nov 2026)
+
+**Image vs container:** an image is a packaged app plus everything it needs (Node, files,
+dependencies). A container is a running copy of an image.
+
+**Multi-stage build:** the first stage has the tools (TypeScript, Prisma CLI) and compiles.
+The final stage copies only the result (`dist`, production `node_modules`). Smaller image,
+fewer things that can have security problems.
+
+**Non-root:** the app runs as the `node` user. If someone ever ran code through a bug, they
+wouldn't be root inside the container. The code files belong to root, so the app can't
+change them.
+
+**HEALTHCHECK:** Docker calls `/health` every 30 s and marks the container healthy or
+unhealthy. CI waits for "healthy" instead of guessing with a sleep.
+
+**`node`, not `npm start`:** `docker stop` sends SIGTERM to the main process. npm doesn't
+pass it on, so the app would never hear it and would be killed after the timeout.
+
+**Interview line:** "The API image is a two-stage build that runs as a non-root user with no
+dev dependencies; CI builds it, waits for its health check and checks that it stops
+cleanly."
+
+**What CI caught (#96):** the first run failed: "typescript is in the image".
+`npm ls typescript --omit=dev` showed why: `@prisma/client` (needed in production) lists
+`prisma` and `typescript` as *optional peer dependencies*. They're also our dev
+dependencies, so npm marks them `devOptional` ("dev AND optional"), and `npm prune
+--omit=dev` keeps anything that is also optional. With `--omit=optional` too, the image's
+`node_modules` went from 384 MB to 124 MB, and the Prisma CLI is gone. The check now also
+fails on `node_modules/prisma`, prints the size, and a new step loads the app inside the
+container, because my local test ran on Windows and the image is Linux.
+
+**`devOptional`:** a package that is a dev dependency of my project AND an optional
+dependency of a production package. Only `--omit=dev --omit=optional` together remove it.
+
+**Interview line:** "My image check caught dev tooling in production: an optional peer
+dependency of the Prisma client made npm keep TypeScript and the Prisma CLI; pruning optional
+dependencies too cut node_modules by two thirds, and CI now loads the app inside the
+container to prove nothing it needs went missing."
+
+## Graceful shutdown (#93, 30 Nov 2026)
+
+**Signals:** SIGTERM = "please stop" (Render sends it before a deploy replaces the instance);
+SIGKILL = "stop now", can't be caught (Render sends it 30 s later). SIGINT = Ctrl+C.
+
+**What we do on SIGTERM, in order:** stop accepting connections and wait for requests in
+progress (`server.close()`), then let pg-boss finish the job it's sending, then close the
+Prisma pool, then exit 0. The order follows the dependencies: a request can save a job in a
+database transaction. If anything hangs, we exit 1 at 25 s, before Render's 30 s.
+
+**How it's tested:** the steps are passed in, so a test can use fakes: check the order, a
+second signal, a failing step, and the deadline (without waiting 25 real seconds). One test
+uses a real HTTP server: a slow request still gets its answer after close, and only then
+does close finish.
+
+**Interview line:** "On SIGTERM the API stops taking new connections, drains in-flight
+requests and the current background job, closes the DB pool and exits, all inside a
+deadline shorter than the platform's grace period."
+
+## Migrations and rollback (#93, 30 Nov 2026)
+
+**The problem:** Render runs migrations before the new code is live, and a rollback runs old
+code. So old code must always work on the newest schema.
+
+**Expand, then contract:** to rename a column, (1) add the new one (expand), (2) deploy code
+that writes both and reads the new one, (3) later, drop the old one (contract). Never
+rename or drop in the same deploy as the code change.
+
+**Rollback = redeploy the older code.** The schema only goes forward. A wrong migration is
+fixed with a new migration, not an undo.
+
+**Interview line:** "Migrations are forward-only and backwards-compatible, expand then
+contract, so rolling back is just redeploying the previous version; I never roll back the
+schema."
+
+## Testing a race with a barrier (#96, 1 Dec 2026)
+
+**What failed:** the optimistic-locking lab test expected some request to retry. On my laptop
+(Neon, ~20 ms a query) 15 requests always overlapped. In CI (Postgres on localhost, ~0.1 ms)
+each transaction could finish before the next one read anything, so nobody conflicted.
+
+**When a conflict happens:** only if two transactions both read the version before either
+writes. Then the second write matches 0 rows and has to retry.
+
+**Barrier:** a meeting point. Each caller waits until N callers have arrived, then all go on
+together. The lab function got an optional `afterRead` hook (between the read and the
+write); the test passes a barrier there, so 5 transactions read the same version before any
+writes. One wins, the other 4 must retry: every time, on any machine.
+
+**Size it to what can really run at once:** the pool has 5 connections, so a barrier of 15
+would wait forever. And its safety timer is cleared afterwards, so it can't keep Jest alive.
+
+**Interview line:** "To test a race deterministically, I don't hope for timing: I put a
+barrier between the read and the write, so every transaction reads the same version before
+any of them writes."

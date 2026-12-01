@@ -274,28 +274,115 @@ Testing approach, accessibility checks, known issues and things to review.
 | Production, before (26 Nov) | 704 ms / 0.05 / 32 ms | 604 ms / 0.004 | 1388 ms / 0.042 / 40 ms | 1352 ms / 0 |
 | Local prod build, before (`main`'s skeleton) | 452 ms / **0.07** / 48 ms | 404 ms / 0 | 1052 ms / 0.043 / 72 ms | 956 ms / 0.02 |
 | Local prod build, after (this branch) | 500 ms / **0** / 64 ms | 412 ms / 0 | 996 ms / 0.043 / 80 ms | 964 ms / 0.02 |
+| **Production, after (30 Nov, `486e117`)** | 804 ms / **0** / 32 ms | 720 ms / 0.004 | 1568 ms / 0.042 / 56 ms | 1424 ms / 0 |
 
 - What it says: every number was already "good" (LCP ≤ 2.5 s, CLS ≤ 0.1, INP ≤ 200 ms). The
   skeleton fix removes the desktop home shift (0.07 → 0). LCP and INP differences between
   runs are noise (tens of ms). Local and production can't be compared with each other (no
   network to Vercel and Render locally).
-- "After" on production wasn't measured: Vercel Previews need a Vercel login (302), and they
-  call the production API, which only gets the new headers on merge. To do after merge: the
-  same script against https://tix-book.vercel.app.
+- Production "after" (30 Nov, after #92 deployed): desktop home CLS 0.05 → **0**, as the local
+  builds predicted. LCP is ~100–200 ms higher than on 26 Nov on every page, including the
+  event page the change didn't touch, so I read it as network and Render noise between days,
+  not the change (the CDN cache was never on the first page load: Server Components call
+  Render directly). Everything is still "good". Previews couldn't be measured (Vercel login,
+  302).
+- Production headers after deploy (30 Nov, read-only `curl`): `/api/v1/events`, `?q=a`, one
+  event → 200 `private, no-store`; `/auth/me` → 401 `private, no-store`; all
+  `x-vercel-cache: MISS`.
 - Not fixed: mobile home CLS 0.043 and mobile event 0.02 (a different shift; within "good").
 
+## Flaky events test (#93, 30 Nov 2026)
+- Reproduced before the fix (output kept): `GET /api/v1/events/:id › returns one event with
+  seatsLeft` → expected 200, received 404, in 1 of 2 full runs (228/229).
+- Fix (decision 074): the two tests that read the whole list now create their own events
+  (published upcoming, draft, published past; one event for `/:id`) and read only those.
+- Breaking on purpose (`routes/events.ts` copied first, restored and checksum checked each
+  time): removing `status: "PUBLISHED"` failed "returns only published, upcoming events";
+  removing only the `startsAt > now` query filter failed nothing, because the route drops
+  started events again after the cache; removing both failed the same test.
+- After the fix: 3 full parallel `npm test` runs, 230/230 each; no `*-test-` rows left in dev.
+
+## CI, Docker and graceful shutdown (#93, 30 Nov 2026)
+- **Checked locally:** the workflow files parse (4 CI jobs, CodeQL). The drift check on dev: "No difference detected", exit 0; with a column added to
+  `schema.prisma` on purpose (file copied, restored, checksum checked): exit 2. `prisma
+  generate` works with no `DATABASE_URL` (as in the Docker build). `next build` succeeds
+  with the API not running (no API calls at build time).
+- **Not checkable locally** (no Docker on this laptop, decision 077): the image build, the
+  container checks, and the service-container runs. They're checked by the first CI run.
+- **First CI run on #96 (30 Nov):** `api`, `web`, `e2e`, CodeQL passed. `api-docker` failed
+  at "Has no dev dependencies": typescript was in the image (it had become healthy and ran
+  as uid 1000; the SIGTERM step was skipped). Cause: `@prisma/client`'s optional peer
+  dependencies are `devOptional`, kept by `--omit=dev` (decision 077). Checked on a copy
+  (Windows): `--omit=dev` 384 MB with typescript and prisma; `--omit=dev --omit=optional`
+  124 MB without them; `dist/app.js` and `dist/lib/jobs.js` load and argon2 hashes. Fix:
+  `--omit=optional`, the check also fails on the Prisma CLI and prints the size, and a new
+  step loads the app and runs argon2 inside the (Linux) container.
+- **Second CI run on #96 (1 Dec):** `api-docker` passed (`node_modules` 128M, smoke step
+  "app.js, jobs.js and argon2 loaded", SIGTERM → requests, jobs, database done, exit 0 in
+  ~0.11 s). `e2e` failed: `scan-phone.spec.ts:87`, result at 719–847 on 844 px, same on
+  retry; it had passed on 17c467e (2.5 s). Not date-dependent: the card measured 128 px for
+  all 1,440 times and 303 references with the app's built fonts at 342 px. Cause (traced
+  with `scrollY` and page height at each change): the page is at the bottom when the camera
+  starts, "Starting the camera…" (28 px) disappears and the browser pulls the scroll back
+  28 px, then the result is added below the fold. Locally Chromium's scroll anchoring
+  scrolled forward again (pass); with `overflow-anchor: none` the local run failed at
+  exactly 719–847. Fix: reserve 152 px for the result while the camera is on (decision 059
+  update); tallest result measured: "Already used" 152 px, every "Not valid" 128 px.
+  Breaking on purpose (component copied, restored, checksum checked): without the reserve
+  the updated phone test fails at 719–847; with it, 3 runs pass, result at 567–719, and the
+  full e2e passes 20/20. The phone test now also checks the "Already used" result (the
+  camera reads the same QR again after 4 s), with reduced motion and scroll anchoring off.
+- `booking.spec.ts:23` (real Stripe Checkout) is skipped in CI on purpose in both runs
+  (no `STRIPE_SECRET_KEY`, decision 076).
+- **Third CI run on #96 (1 Dec):** `web`, `e2e` (phone fix confirmed), `api-docker` passed;
+  `api` failed: `locking-lab.test.ts:109`, max attempts 1 (expected > 1); the oversell checks
+  passed. Cause: the test hoped for contention. A version conflict needs two transactions to
+  read before either writes; against Neon (~20 ms a query) the 15 requests always overlapped,
+  against CI's local Postgres (~0.1 ms) each could finish before the next read, and only 5
+  run at once anyway (pool of 5, decision 070). Fix (test and lab code only, production
+  booking code untouched): an optional `afterRead` hook in the lab function and a barrier in
+  the test, so the first 5 transactions all read the same version before any writes. The
+  15-request test now asserts ≥ 4 requests needed more than one attempt (counted on every
+  request: a retried one can still lose to a queued request and be "sold out", so "a winner
+  retried" couldn't be guaranteed there); a new 2-request test asserts attempts exactly
+  `[1, 2]` and both booked. Breaking on purpose (`MAX_ATTEMPTS = 1`, file copied, restored,
+  checksum checked): 2 tests fail (3 booked instead of 5; the 2-request test). Locally 50
+  runs of the file: 50/50; full API suite 231/231. Not reproducible locally without CI's
+  fast database, so the next CI run is the real check.
+- **Separate, not fixed in #96:** "A worker process has failed to exit gracefully" in every CI
+  run of the API tests (#97).
+- **e2e against the production build** (`CI=1`, the dev database, as local e2e always ran):
+  3 runs, 20/20 each, 54–84 s, no retries used. The flaky `scan.spec.ts` failures were
+  both on a cold dev server; 3 clean runs are evidence, not proof (it failed 1 in 3–5 runs
+  before). In CI one more test skips: the real-Stripe pay test (decision 076).
+- **Graceful shutdown tests** (5, no database): order, second signal, failing step, deadline,
+  and a real HTTP server where a slow request gets its answer before close finishes. Broken
+  on purpose 4 times (file copied, restored, checksum checked each time): close not
+  waiting → 1 failed; jobs before requests → 4 failed; no deadline exit → 1 failed; a failed
+  step stopping the rest → 1 failed.
+- **`[proxy]` diagnostics removed:** full `npm test` after removal: 24 suites, 230/230.
+- Render's docs (read 30 Nov): SIGTERM, then SIGKILL after the shutdown delay (default 30 s,
+  `maxShutdownDelaySeconds` 1–300). Not stated: whether a free instance's spin-down sends
+  SIGTERM. Not checked yet: the shutdown lines in Render's logs after the next deploy.
+
 ## Open questions
-- **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066).
+- **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066). The
+  log was removed in #93 once `TRUST_PROXY_HOPS` was set, so this stays unexplained.
   Also not explained: Render stayed awake from 06:05:39 to 06:22:01 UTC with no wake-api run.
 - **wake-api schedule is irregular (seen 26 Nov 2026): kept as a known limitation (#87,
   decision 069).** About 4 of 13 slots ran, 0.5 to 2.3 hours late; GitHub delays and drops
   scheduled runs. Late and missed reminders are now logged. The 06:05–06:22 wake above is
   explained by other traffic: two wake-api runs found the API already awake (curl under 2 s).
-- **`events.test.ts`: 1 test failed once in a full `npm test` (26 Nov 2026), not reproduced.**
-  1 failure in 3 full parallel runs on #87's branch (which doesn't touch that file); it passed
-  alone and in the next 2 full runs (217/217). The failure text wasn't kept. Its list tests
-  search by their own tag, so the new reminder events can't appear in them. To check if it
-  happens again: keep the output (`npm test > file 2>&1`) and look at which test failed.
+- **`events.test.ts`: 1 test failed once in a full `npm test` (26 Nov 2026). Fixed in #93**
+  (decision 074): reproduced on 30 Nov, `GET /:id` read another file's event, which that file
+  deleted mid-test (404). See "Flaky events test" above.
+- **Cold dev database: 13 timeouts in one local run (30 Nov 2026), not fixed (local only).**
+  The first `npm test` after Neon's dev branch had been idle failed 13 tests on Jest's 5 s
+  limit (`query-count`, `dashboard`, `bookings`); the next run passed. `query-count.test.ts`
+  timed out in `beforeAll` while still inserting, so its `afterAll` hit a foreign-key error
+  and left 13 `querycount-test-` users and 10 events in dev; the next run's cleanup removed
+  them. CI uses a fresh local Postgres (decision 075), so this can't happen there. Locally: if
+  a first run times out, run it again before reading anything into the failures.
 - **API tests clean up each other's data when run in parallel (seen 26 Nov 2026). Fixed in
   #83:** new prefixes `ratelimit-test-` and `cache-test-`, and `test-prefixes.test.ts` fails
   if a file's prefix is the start of another file's. `auth.test.ts` deletes every `auth-test-` user, which includes `rate-limit.test.ts`'s

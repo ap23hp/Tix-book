@@ -14,6 +14,16 @@ export default defineConfig({
   // longer than the default 5 seconds while it compiles (seen with the
   // event page when tests ran in parallel)
   expect: { timeout: 15_000 },
+  // CI only: retry a failed test once, so one slow moment doesn't block a
+  // merge. An exception to decision 074, with a rule: the report lists every
+  // retried test as "flaky", and a flaky test is a bug to fix, not to retry
+  // forever (decision 076). Locally: no retries, so flakiness stays visible.
+  retries: process.env.CI ? 1 : 0,
+  // "github" adds a warning on the PR for each flaky or failed test; the
+  // HTML report (with traces) is uploaded when the job fails
+  reporter: process.env.CI
+    ? [["list"], ["github"], ["html", { open: "never" }]]
+    : "list",
   use: {
     baseURL: "http://localhost:3000",
     trace: "retain-on-failure",
@@ -34,7 +44,11 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: "npm run dev",
+      // CI: the production build (made in an earlier step), because the dev
+      // server compiles each page on its first visit, which once took over
+      // 15 s and is the likely cause of scan.spec.ts's flaky failures.
+      // Locally: the dev server, as before.
+      command: process.env.CI ? "npm run start" : "npm run dev",
       url: "http://localhost:3000",
       reuseExistingServer: true,
       timeout: 120_000,

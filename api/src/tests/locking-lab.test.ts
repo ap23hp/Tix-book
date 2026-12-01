@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "@jest/globals";
 import { prisma } from "../lib/prisma.js";
 import { holdSeatsOptimistic } from "../lab/optimistic-booking.js";
 import { lockEvent } from "../lib/bookings.js";
+import { POOL_OPTIONS } from "../lib/prisma.js";
 
 // Phase 4b lab: the optimistic version must be just as safe as the
 // pessimistic one the API uses (decision 034, compared in decision 038).
@@ -85,9 +86,25 @@ describe("Optimistic locking (lab)", () => {
   it("never oversells: 15 simultaneous requests for 5 seats", async () => {
     const event = await makeEvent(5);
 
+    // Contention on purpose, not by luck: the first transactions to read
+    // all wait here until each has read the same version, then they write
+    // together, so all but one MUST hit a version conflict and retry. On a
+    // fast local database (CI) they otherwise ran one after another and
+    // never conflicted. Sized to the pool: only that many transactions can
+    // be open at once (decision 070), so waiting for more would hang.
+    const together = barrier(POOL_OPTIONS.max);
+    let retried = 0; // requests that needed more than one attempt
+    const afterRead = async (attempt: number) => {
+      if (attempt === 2) retried += 1;
+      await together();
+    };
+
     const results = await Promise.allSettled(
       Array.from({ length: 15 }, () =>
-        holdSeatsOptimistic({ eventId: event.id, userId, seats: 1 }),
+        holdSeatsOptimistic(
+          { eventId: event.id, userId, seats: 1 },
+          { afterRead },
+        ),
       ),
     );
 
@@ -102,13 +119,54 @@ describe("Optimistic locking (lab)", () => {
       }
     }
 
-    // Under contention, some requests needed more than one attempt
-    const attempts = booked.map(
-      (r) => (r as PromiseFulfilledResult<{ attempts: number }>).value.attempts,
+    // Under contention, requests needed more than one attempt: of the
+    // transactions that read together, only one could write, so every other
+    // one conflicted and tried again. Counted on all requests, because a
+    // retried request can still end up "sold out": the requests queued for
+    // a connection get it before the retries come back from their wait.
+    expect(retried).toBeGreaterThanOrEqual(POOL_OPTIONS.max - 1);
+  });
+
+  it("a request that loses a version conflict tries again and books", async () => {
+    const event = await makeEvent(5);
+    // Both read the same version before either writes: one wins, the
+    // other's write matches no row, so it must retry, and there are seats
+    const afterRead = barrier(2);
+
+    const results = await Promise.all(
+      Array.from({ length: 2 }, () =>
+        holdSeatsOptimistic(
+          { eventId: event.id, userId, seats: 1 },
+          { afterRead },
+        ),
+      ),
     );
-    expect(Math.max(...attempts)).toBeGreaterThan(1);
+
+    expect(results.map((r) => r.attempts).sort()).toEqual([1, 2]);
+    expect(await takenSeats(event.id)).toBe(2);
   });
 });
+
+// The first `size` callers wait until all of them have arrived, then all go
+// on together; later callers (and retries) pass straight through. A safety
+// limit lets a broken setup fail the test instead of hanging it.
+function barrier(size: number) {
+  let arrived = 0;
+  let release!: () => void;
+  const allArrived = new Promise<void>((resolve) => (release = resolve));
+  return async () => {
+    if (arrived >= size) return;
+    arrived += 1;
+    if (arrived === size) release();
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      allArrived,
+      new Promise((resolve) => (timer = setTimeout(resolve, 8_000))),
+    ]);
+    // Cleared, so the timer can't keep Jest's worker alive after the test
+    clearTimeout(timer);
+  };
+}
 
 describe("Deadlock (caused on purpose)", () => {
   // Two transactions, each locks one event, waits until the other has its

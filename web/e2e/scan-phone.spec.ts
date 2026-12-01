@@ -56,6 +56,11 @@ test("on a phone, the camera view and the scan result are on screen", async ({
     baseURL,
     viewport: PHONE,
     hasTouch: true,
+    // The scroll to the camera is then instant, so it has always finished
+    // before a ticket is read, as at a real door (someone holds the ticket
+    // up seconds later). With a smooth scroll the fake camera could win the
+    // race and hide a result that ends below the fold (#96).
+    reducedMotion: "reduce",
     storageState: await organiser.storageState(),
   });
   const page = await context.newPage();
@@ -65,6 +70,13 @@ test("on a phone, the camera view and the scan result are on screen", async ({
     await expect(
       page.getByRole("heading", { level: 1, name: "Check tickets" }),
     ).toBeVisible();
+    // Safari (every iPhone) has no scroll anchoring. Chromium's can scroll
+    // the page back when a result appears and hide a layout bug: with it
+    // on, a result 3 px below the fold passed locally and failed in CI
+    // (#96). Off, the test sees what an iPhone shows.
+    await page.addStyleTag({
+      content: "html, body { overflow-anchor: none; }",
+    });
 
     await page.getByRole("button", { name: "Scan with camera" }).click();
     const camera = page.getByLabel(/^Camera view/);
@@ -86,6 +98,16 @@ test("on a phone, the camera view and the scan result are on screen", async ({
       `result: ${await where(page, '[aria-label="Ticket check result"]')}`,
     ).toBeInViewport({ ratio: 1 });
     // The camera is still on screen too, ready for the next ticket
+    await expect(camera).toBeInViewport({ ratio: 1 });
+
+    // A ticket that must be turned away is fully on screen too. The camera
+    // reads the same QR code again after its 4 s pause: "Already used" is
+    // the tallest result (152 px at phone width, 3 lines of detail).
+    await expect(status).toContainText("Already used at");
+    await expect(
+      status,
+      `"Already used" result: ${await where(page, '[aria-label="Ticket check result"]')}`,
+    ).toBeInViewport({ ratio: 1 });
     await expect(camera).toBeInViewport({ ratio: 1 });
 
     // Accessibility (WCAG 2.2 A + AA, as in a11y.spec.ts) with the camera

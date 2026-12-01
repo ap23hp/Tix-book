@@ -1,0 +1,244 @@
+# CI: the merge gate (decision 076). Runs on every pull request and every push
+# to main. Each job is one required check in branch protection, so job ids
+# are the check names: api, web, api-docker, e2e. No path filters: a
+# required check that never runs leaves a PR waiting forever.
+#
+# No secrets anywhere in this file. The database is a throwaway Postgres
+# container per job (decision 075); the few settings the API needs are
+# made-up values that only work inside this run.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read the code, nothing else (no writing to the repo, issues or packages)
+permissions:
+  contents: read
+
+# A new push to a PR cancels that PR's older run (its result no longer
+# matters). Runs on main are never cancelled: each commit there gets a result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Same as Render's NODE_VERSION and the Dockerfile (decision 054)
+  NODE_VERSION: 22.23.5
+  NEXT_TELEMETRY_DISABLED: 1
+  # The CI database (each job's "services" below). The password is not a
+  # secret: the container is only reachable inside its job and deleted
+  # after it. The web job has no database and ignores this.
+  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tixbook_ci
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # A real, empty Postgres for this job only (same major version as Neon).
+    # GitHub waits for the health check before the first step runs.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tixbook_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          # Caches npm's downloads, keyed by the lockfile's hash
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm ci
+      # src/generated isn't committed; lint, build and tests all need it
+      - run: npx prisma generate --config prisma7.config.ts
+      - run: npm run lint
+      - run: npm run format:check
+      - name: Type-check and build
+        run: npm run build
+      - name: Apply migrations to the empty CI database
+        run: npx prisma migrate deploy --config prisma7.config.ts
+      # Exit code 2 = schema.prisma describes something the migrations don't
+      # create (someone edited the schema and forgot `migrate dev`)
+      - name: Migrations match schema.prisma (drift check)
+        run: >
+          npx prisma migrate diff --config prisma7.config.ts
+          --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - run: npm test
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      # The build reads no API, but the /api rewrite is fixed at build time:
+      # point it at localhost so a CI build never refers to production
+      - run: npm run build
+        env:
+          API_URL: http://localhost:4000
+
+  api-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tixbook_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build --tag tixbook-api:ci api
+      # --network host: the container reaches the CI Postgres on localhost.
+      # No migrations: /health doesn't read app tables, and pg-boss creates
+      # its own schema on start. The image has no Prisma CLI (no dev deps).
+      - name: Start the container
+        run: >
+          docker run --detach --name api --network host
+          --env DATABASE_URL="$DATABASE_URL"
+          --env PORT=4000
+          tixbook-api:ci
+      - name: Wait until Docker's HEALTHCHECK reports healthy
+        run: |
+          for attempt in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' api)
+            echo "attempt $attempt: $status"
+            if [ "$status" = "healthy" ]; then exit 0; fi
+            if [ "$(docker inspect --format '{{.State.Running}}' api)" != "true" ]; then break; fi
+            sleep 5
+          done
+          docker logs api
+          exit 1
+      - name: Runs as a non-root user
+        run: |
+          uid=$(docker exec api id -u)
+          echo "uid: $uid"
+          test "$uid" != "0"
+      # TypeScript = build tooling; the Prisma CLI could run migrations against
+      # whatever DATABASE_URL the container has. Neither belongs in production.
+      # The size is printed so growth shows up in the log.
+      - name: Has no dev tooling (TypeScript, Prisma CLI)
+        run: |
+          docker exec api du -sh node_modules
+          for pkg in typescript prisma; do
+            if docker exec api test -e "node_modules/$pkg"; then
+              echo "$pkg is in the image"; exit 1
+            fi
+          done
+      # On Linux, where the image runs (local checks ran on Windows): every
+      # module the app imports resolves from the pruned node_modules, and
+      # argon2's native binding loads. The code is ES modules ("type":
+      # "module"), so import(), not require(); absolute paths, so nothing
+      # depends on how --eval resolves relative ones. Only loads app.js and
+      # jobs.js: index.js would start a second server.
+      - name: Production modules load inside the container
+        run: >
+          docker exec api node --input-type=module --eval
+          "await import('/app/dist/app.js');
+          await import('/app/dist/lib/jobs.js');
+          const argon2 = await import('argon2');
+          await argon2.hash('ci-smoke-test');
+          console.log('app.js, jobs.js and argon2 loaded');"
+      # docker stop sends SIGTERM, then SIGKILL after 30 s. Exit code 0 means
+      # our shutdown handler ran and finished; 137 would mean it was killed.
+      - name: Stops cleanly on SIGTERM (graceful shutdown)
+        run: |
+          docker stop --time 30 api
+          docker logs api
+          code=$(docker inspect --format '{{.State.ExitCode}}' api)
+          echo "exit code: $code"
+          test "$code" = "0"
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tixbook_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # The seed deletes all data, so it refuses any host but this one
+      SEED_ALLOWED_HOST: localhost
+      API_URL: http://localhost:4000
+      WEB_URL: http://localhost:3000
+      # Every request comes from loopback here, as in local e2e runs
+      RATE_LIMIT_EXEMPT_LOOPBACK: "true"
+      # Made-up values that only work inside this run. The tests sign tickets
+      # and Stripe webhooks with them and the API checks with the same value.
+      TICKET_JWT_SECRET: ci-only-ticket-secret-not-used-anywhere-else
+      STRIPE_WEBHOOK_SECRET: whsec_ci_only_not_a_real_secret
+      # No STRIPE_SECRET_KEY: the one test that opens real Stripe Checkout
+      # skips (a known gap, decision 076)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            api/package-lock.json
+            web/package-lock.json
+      - name: Install the API
+        working-directory: api
+        run: |
+          npm ci
+          npx prisma generate --config prisma7.config.ts
+          npx prisma migrate deploy --config prisma7.config.ts
+          npx prisma db seed --config prisma7.config.ts
+      - name: Install and build the web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Install Chromium for Playwright
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      # Playwright starts the API and `next start` itself (playwright.config.ts)
+      - name: End-to-end tests
+        working-directory: web
+        run: npx playwright test
+      - name: Keep the report and traces when something failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
