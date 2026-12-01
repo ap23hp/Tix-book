@@ -240,13 +240,19 @@ export function TicketScanner({ eventId, timezone }: Props) {
           <p className="mt-2 text-sm text-ink-muted">Starting the camera…</p>
         )}
 
-        {/* Always in the page, so screen readers announce each new result */}
+        {/* Always in the page, so screen readers announce each new result.
+            While the camera is on, its space is reserved (152 px = the
+            tallest result, "Already used", measured at phone width): the
+            scroll above then makes room for it, and a result never appears
+            below the fold or pushes the page (decision 059, update of
+            1 Dec). Without it, on a 390 × 844 phone the result landed 3 px
+            off screen whenever the scroll finished first. */}
         <div
           role="status"
           aria-live="polite"
           aria-atomic="true"
           aria-label="Ticket check result"
-          className="mt-4"
+          className={`mt-4 ${camera === "off" ? "" : "min-h-38"}`}
         >
           {requestError && (
             <p className="rounded-lg border border-line bg-surface p-5 text-ink">
