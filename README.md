@@ -205,6 +205,7 @@ npm run dev
   slots ran, each 0.5 to 2.3 hours late.
 - **How it goes away:** a paid always-on instance (or a separate always-on worker). The API
   then never sleeps, reminders go out within seconds, and the wake-up workflow isn't needed.
+- **Deploys don't wait for CI on `main`.** Render deploys each merge (and runs its migrations) while CI on `main` is still running; PRs must pass CI first, but a merge combination CI never tested could reach production before `main`'s CI reports (decision 081).
 
 ## Next steps in a team
 

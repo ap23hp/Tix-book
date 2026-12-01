@@ -1826,8 +1826,37 @@ check first ("draining"), wait for the balancer to stop sending traffic, then cl
 jobs are made resumable or split up; the shutdown delay is tuned to the slowest request and
 job; deploys roll one instance at a time.
 
-(081 is kept for the deploy gate: how Render deploys relate to CI. It's written after the
-first CI run on `main`.)
+## 081 — No deploy gate: Render deploys `main` without waiting for CI (known limitation)
+Date: 2026-12-01 (issue #98)
+**Problem:** Render deploys every commit on `main` straight away ("On Commit"), while CI on
+`main` runs at the same time; nothing makes the deploy wait for the result. The PR's checks
+passed, but on the PR's own branch: with "require branches to be up to date" off (082), a
+squash merge can put the PR on top of a `main` that moved since, a combination CI never
+tested. And Render's build runs `prisma migrate deploy`, so a migration in that commit
+reaches the production database before CI on `main` reports. Seen on the first run on
+`main` (`a1a4aca`, 1 Dec): CI passed, but Render was already building in parallel.
+**Options considered:**
+(A) **document it, change nothing**
+(B) Render's Auto-Deploy "After CI Checks Pass" (service Settings): Render deploys only if
+*all* checks on the commit pass; one failing check, or zero checks, means no deploy
+(render.com/docs/deploys, read 30 Nov). The docs don't say whether only required checks
+count (CodeQL would also be waited for) or whether it's on the free plan; not checked.
+(C) the ruleset's "require branches to be up to date" (`strict_required_status_checks_policy:
+true`): a PR can only merge once it includes the latest `main` and its checks passed on that,
+so the tested combination is the one that lands. Costs an "update branch" and a full CI run
+whenever `main` moved.
+**Choice and why:** (A). This is a solo project with one PR open at a time, and I rebase a
+PR on `main` before merging it, so `main` almost never moves under a PR: the combination
+that lands is in practice the one CI tested. No setting is changed; Render stays on "On
+Commit", the ruleset stays as in 082.
+**Trade-off accepted:** a broken merge combination could reach production, including a
+migration (which can't be rolled back, 079), before CI on `main` reports red. CI on `main`
+still runs, so I'd find out within minutes, but after the deploy, not before it.
+**What would change my mind (and what changes at scale):** more than one PR open at a time,
+or a second person merging. Then (B): Render waits for CI on `main`, so a red `main` is never
+deployed (with a check that it works on the plan in use and which checks it waits for). In a
+team, also a merge queue (each PR tested on top of the latest `main` before it lands) and
+migrations as their own release step before the new code takes traffic (077).
 
 ## 082 — `main` is protected by a repository ruleset
 Date: 2026-12-01 (issue #98)
