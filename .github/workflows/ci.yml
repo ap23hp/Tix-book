@@ -143,11 +143,31 @@ jobs:
           uid=$(docker exec api id -u)
           echo "uid: $uid"
           test "$uid" != "0"
-      - name: Has no dev dependencies
+      # TypeScript = build tooling; the Prisma CLI could run migrations against
+      # whatever DATABASE_URL the container has. Neither belongs in production.
+      # The size is printed so growth shows up in the log.
+      - name: Has no dev tooling (TypeScript, Prisma CLI)
         run: |
-          if docker exec api test -e node_modules/typescript; then
-            echo "typescript is in the image"; exit 1
-          fi
+          docker exec api du -sh node_modules
+          for pkg in typescript prisma; do
+            if docker exec api test -e "node_modules/$pkg"; then
+              echo "$pkg is in the image"; exit 1
+            fi
+          done
+      # On Linux, where the image runs (local checks ran on Windows): every
+      # module the app imports resolves from the pruned node_modules, and
+      # argon2's native binding loads. The code is ES modules ("type":
+      # "module"), so import(), not require(); absolute paths, so nothing
+      # depends on how --eval resolves relative ones. Only loads app.js and
+      # jobs.js: index.js would start a second server.
+      - name: Production modules load inside the container
+        run: >
+          docker exec api node --input-type=module --eval
+          "await import('/app/dist/app.js');
+          await import('/app/dist/lib/jobs.js');
+          const argon2 = await import('argon2');
+          await argon2.hash('ci-smoke-test');
+          console.log('app.js, jobs.js and argon2 loaded');"
       # docker stop sends SIGTERM, then SIGKILL after 30 s. Exit code 0 means
       # our shutdown handler ran and finished; 137 would mean it was killed.
       - name: Stops cleanly on SIGTERM (graceful shutdown)

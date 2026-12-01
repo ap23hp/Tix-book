@@ -22,9 +22,16 @@ COPY src ./src
 # It needs no database: the schema file is enough. Then compile, then remove
 # dev dependencies (TypeScript, Jest, the Prisma CLI...) so the final stage
 # can copy a production-only node_modules.
+# --omit=optional too: @prisma/client lists `prisma` and `typescript` as
+# OPTIONAL peer dependencies, so npm marks them (and ~120 packages they pull
+# in, ~260 MB) "devOptional", and --omit=dev alone keeps them. Nothing in
+# @prisma/client's runtime imports them. The only real optional dependency
+# of a production package today is pg-cloudflare (Cloudflare Workers only).
+# If a future package needs an optional dependency at runtime, the CI smoke
+# step that loads the app inside the container should catch it (decision 077).
 RUN npx prisma generate --config prisma7.config.ts \
   && npm run build \
-  && npm prune --omit=dev
+  && npm prune --omit=dev --omit=optional
 
 # ---- Final stage: only what runs in production ----
 FROM node:22.23.5-slim
