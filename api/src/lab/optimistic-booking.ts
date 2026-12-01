@@ -17,17 +17,28 @@ const MAX_ATTEMPTS = 20;
 
 export type OptimisticResult = { booking: Booking; attempts: number };
 
+// For tests only: called after the read and the seat count, before the
+// write. A test passes a barrier here so several transactions all read the
+// same version before any of them writes, which makes a conflict certain
+// instead of depending on how fast the database answers (#96).
+export type OptimisticHooks = {
+  afterRead?: (attempt: number) => Promise<void>;
+};
+
 // Optimistic locking: no lock while reading. Remember the event's version,
 // count the seats, and save only if the version is still the same. If
 // another booking got in first, the version has changed: start again.
 //
 // The version here is the event's `updatedAt` (a real implementation would
 // add an integer `version` column; this avoids a schema change for a lab).
-export async function holdSeatsOptimistic(input: {
-  eventId: string;
-  userId: string;
-  seats: number;
-}): Promise<OptimisticResult> {
+export async function holdSeatsOptimistic(
+  input: {
+    eventId: string;
+    userId: string;
+    seats: number;
+  },
+  hooks: OptimisticHooks = {},
+): Promise<OptimisticResult> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       const booking = await prisma.$transaction(async (tx) => {
@@ -49,6 +60,8 @@ export async function holdSeatsOptimistic(input: {
         if (input.seats > event.seatLimit - taken) {
           throw new HttpError(409, "Sold out");
         }
+
+        await hooks.afterRead?.(attempt);
 
         // 3. Save only if nobody changed the event since step 1: move the
         // version on, but only where it's still the one we read. 0 rows
