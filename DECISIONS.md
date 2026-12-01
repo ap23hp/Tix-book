@@ -1048,6 +1048,22 @@ only ~24 px from the bottom of an 844 px screen: a longer message (e.g. a long e
 smaller phone could push it partly off screen.
 Revisit if: a phone shorter than ~740 px clips the result (then make the video smaller on
 short screens, e.g. `max-h-[50dvh]`).
+**Update (1 Dec, #96): the result's space is reserved while the camera is on.** CI's e2e
+showed the result at 719–847 on an 844 px screen (3 px off). The page is scrolled to the
+bottom when the camera starts; then "Starting the camera…" (28 px) disappears and the
+browser pulls the scroll back 28 px; the result is added later, below the fold. Locally it
+passed because Chromium's scroll anchoring scrolled forward again; Safari has no scroll
+anchoring, so an iPhone gets the failing layout. Options: (1) scroll the result into view
+when it arrives (moves the page on every scan); (2) **reserve the result's space**
+(`min-h-38`, 152 px) whenever the camera isn't off, so the scroll already includes it;
+(3) loosen the test (hides it). Chose (2). 152 px is the tallest result, "Already used"
+(3 lines of detail), measured with the real fonts at phone width: turning someone away
+matters most at the door, so the reserve fits it, not just "Valid" (128 px). Now the result
+area is at 567–719 on 390 × 844, the page doesn't grow when a result appears, and the
+camera, button and result fit down to ~590 px of visible height (room for browser bars).
+Trade-off: an empty 152 px space under the camera until the first scan; a request error
+or a future longer text could still be taller. The phone e2e now runs with scroll anchoring
+off and reduced motion, so it checks what an iPhone shows instead of winning a race.
 
 ## 060 — Phase 7: measure before caching
 Date: 2026-11-25

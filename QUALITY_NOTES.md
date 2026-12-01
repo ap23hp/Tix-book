@@ -317,6 +317,23 @@ Testing approach, accessibility checks, known issues and things to review.
   124 MB without them; `dist/app.js` and `dist/lib/jobs.js` load and argon2 hashes. Fix:
   `--omit=optional`, the check also fails on the Prisma CLI and prints the size, and a new
   step loads the app and runs argon2 inside the (Linux) container.
+- **Second CI run on #96 (1 Dec):** `api-docker` passed (`node_modules` 128M, smoke step
+  "app.js, jobs.js and argon2 loaded", SIGTERM → requests, jobs, database done, exit 0 in
+  ~0.11 s). `e2e` failed: `scan-phone.spec.ts:87`, result at 719–847 on 844 px, same on
+  retry; it had passed on 17c467e (2.5 s). Not date-dependent: the card measured 128 px for
+  all 1,440 times and 303 references with the app's built fonts at 342 px. Cause (traced
+  with `scrollY` and page height at each change): the page is at the bottom when the camera
+  starts, "Starting the camera…" (28 px) disappears and the browser pulls the scroll back
+  28 px, then the result is added below the fold. Locally Chromium's scroll anchoring
+  scrolled forward again (pass); with `overflow-anchor: none` the local run failed at
+  exactly 719–847. Fix: reserve 152 px for the result while the camera is on (decision 059
+  update); tallest result measured: "Already used" 152 px, every "Not valid" 128 px.
+  Breaking on purpose (component copied, restored, checksum checked): without the reserve
+  the updated phone test fails at 719–847; with it, 3 runs pass, result at 567–719, and the
+  full e2e passes 20/20. The phone test now also checks the "Already used" result (the
+  camera reads the same QR again after 4 s), with reduced motion and scroll anchoring off.
+- `booking.spec.ts:23` (real Stripe Checkout) is skipped in CI on purpose in both runs
+  (no `STRIPE_SECRET_KEY`, decision 076).
 - **e2e against the production build** (`CI=1`, the dev database, as local e2e always ran):
   3 runs, 20/20 each, 54–84 s, no retries used. The flaky `scan.spec.ts` failures were
   both on a cold dev server; 3 clean runs are evidence, not proof (it failed 1 in 3–5 runs
