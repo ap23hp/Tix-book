@@ -164,13 +164,6 @@ export function sendStartupCheck(env: Env = process.env): boolean {
   return true;
 }
 
-// true once everything queued has been handed to the transport (or there
-// was nothing to send). It does NOT prove Sentry accepted the events.
-export async function flushMonitoring(timeoutMs = 5000): Promise<boolean> {
-  if (!isMonitoringOn()) return true;
-  return Sentry.flush(timeoutMs);
-}
-
 // Last shutdown step: send what's queued, then switch Sentry off
 export async function closeMonitoring(timeoutMs = 2000): Promise<void> {
   if (!isMonitoringOn()) return;

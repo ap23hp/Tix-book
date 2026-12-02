@@ -12,12 +12,7 @@ import {
   rootLogger,
   runWithLogger,
 } from "./logger.js";
-import {
-  ALERTS,
-  flushMonitoring,
-  isMonitoringOn,
-  reportAlert,
-} from "./monitoring.js";
+import { ALERTS, reportAlert } from "./monitoring.js";
 
 // Background jobs with pg-boss, a queue that lives in our own Postgres
 // (decision 050). A job is a row in pg-boss's tables; a worker in this same
@@ -27,22 +22,19 @@ export const QUEUES = {
   bookingConfirmed: "email.booking-confirmed",
   eventReminder: "email.event-reminder",
   // Jobs that failed every retry, or failed in a way a retry can't fix.
-  // Never sent again on their own; a worker reports each one to Sentry
-  // (decision 089), and they're kept to look at and re-send by hand.
+  // No worker: they wait here, never sent again on their own, until I
+  // redrive them with pg-boss's redrive() (decision 089). The alert is sent
+  // by the email worker when it gives a job up (runEmailJob).
   deadLetter: "email.dead-letter",
 } as const;
 
-// The dead letter queue's own settings (decision 089). Its worker only
-// reports a job; if that fails it tries again, at most 3 more times (about
-// 1, 2, 4 minutes later), then the job stays "failed". The dead letter
-// queue has no dead letter queue of its own, so nothing can loop. Reported
-// jobs are "completed" and kept 30 days (pg-boss's default is 7) to look
-// at and re-send.
+// The dead letter queue's own settings (decision 089). A waiting job is
+// deleted once its retention has passed: pg-boss's default is 14 days from
+// when it was dead-lettered; 30 gives me time to fix the cause and redrive.
+// Only for jobs dead-lettered after this is set: each job's deadline is
+// fixed when it arrives.
 export const DEAD_LETTER_QUEUE_OPTIONS = {
-  retryLimit: 3,
-  retryDelay: 60,
-  retryBackoff: true,
-  deleteAfterSeconds: 30 * 24 * 60 * 60,
+  retentionSeconds: 30 * 24 * 60 * 60,
 };
 
 // Retries with exponential backoff: roughly 30 s, 1, 2, 4, 8 minutes, with
@@ -120,14 +112,14 @@ export function startJobs(
       deadLetter: QUEUES.deadLetter,
     });
     // The dead letter queue already exists in production with pg-boss's
-    // defaults: set ours on every start (the same values each time)
+    // defaults: set ours on every start (the same value each time, so a
+    // restart changes nothing)
     await boss.updateQueue(QUEUES.deadLetter, DEAD_LETTER_QUEUE_OPTIONS);
     if (options.workers) {
       await startWorker(boss, QUEUES.bookingConfirmed, (job) =>
         runEmailJob(job, sendBookingConfirmedEmail),
       );
       await startWorker(boss, QUEUES.eventReminder, runReminderJob);
-      await startDeadLetterWorker(boss);
     }
     return boss;
   })();
@@ -197,12 +189,21 @@ export async function enqueueEventReminderEmail(
   });
 }
 
+// What the email workers get from pg-boss for each job (includeMetadata).
+// retryCount: attempts before this one (pg-boss raises it each time it
+// hands the job out again), so this is the last allowed attempt when it
+// has reached retryLimit.
+export type EmailJob = {
+  id: string;
+  name: string;
+  data: BookingEmailJob;
+  retryCount: number;
+  retryLimit: number;
+};
+
 // The reminder job: send it, unless the event moved later since the job
 // was queued; then queue a new one for the new time and finish this one.
-export async function runReminderJob(job: {
-  id: string;
-  data: BookingEmailJob;
-}): Promise<JobResult> {
+export async function runReminderJob(job: EmailJob): Promise<JobResult> {
   return runEmailJob(job, async (bookingId) => {
     const outcome = await sendEventReminderEmail(bookingId);
     if (outcome.status !== "too early") return outcome;
@@ -223,8 +224,44 @@ export async function runReminderJob(job: {
 // - an error a retry can't fix (bad key, refused address) → straight to the
 //   dead letter queue, skipping the remaining retries
 // The stored output never holds an address, a key or Resend's own message.
+// When the job is given up (either way), the dead letter alert is sent
+// once, here (decision 089).
 export async function runEmailJob(
-  job: { id: string; data: BookingEmailJob },
+  job: EmailJob,
+  send: (bookingId: string) => Promise<unknown>,
+  alert: typeof reportAlert = reportAlert,
+): Promise<JobResult> {
+  const result = await emailJobResult(job, send);
+  if (isGivenUp(job, result)) {
+    const output = result.output as { error?: unknown } | undefined;
+    const details = {
+      jobId: job.id,
+      bookingId: job.data.bookingId,
+      queue: job.name,
+      attempts: job.retryCount + 1,
+      reason:
+        typeof output?.error === "string"
+          ? redactSecrets(output.error)
+          : "unknown",
+    };
+    // Ids only: never the address the email was for
+    getLogger().warn(details, "[jobs] email job dead-lettered");
+    alert(ALERTS.deadLetter, details);
+  }
+  return result;
+}
+
+// The two ways a job ends up in the dead letter queue:
+// (a) we send it there now: a permanent error
+// (b) it failed its last allowed attempt, so pg-boss moves it there
+// An earlier failed attempt is retried and isn't given up yet.
+function isGivenUp(job: EmailJob, result: JobResult): boolean {
+  if (result.status === "deadletter") return true;
+  return result.status === "failed" && job.retryCount >= job.retryLimit;
+}
+
+async function emailJobResult(
+  job: EmailJob,
   send: (bookingId: string) => Promise<unknown>,
 ): Promise<JobResult> {
   try {
@@ -252,16 +289,23 @@ export async function runEmailJob(
 export async function startWorker(
   boss: PgBoss,
   queue: string,
-  run: (job: { id: string; data: BookingEmailJob }) => Promise<JobResult>,
+  run: (job: EmailJob) => Promise<JobResult>,
   pollingIntervalSeconds: number = POLLING_INTERVAL_SECONDS,
 ): Promise<string> {
   // One job at a time is plenty at this size. perJobResults lets the
   // handler say "dead-letter this one now" instead of only throwing.
+  // includeMetadata adds retryLimit, to tell the last attempt.
   // Each job runs with its own child logger, so every line it logs (the
   // email's lines included) carries the job id and queue (decision 084).
-  return boss.work<BookingEmailJob>(
+  const options = {
+    batchSize: 1,
+    pollingIntervalSeconds,
+    perJobResults: true,
+    includeMetadata: true,
+  } as const;
+  return boss.work<BookingEmailJob, unknown, typeof options>(
     queue,
-    { batchSize: 1, pollingIntervalSeconds, perJobResults: true },
+    options,
     (jobs) =>
       Promise.all(
         jobs.map((job) =>
@@ -270,84 +314,5 @@ export async function startWorker(
           ),
         ),
       ),
-  );
-}
-
-// ---- Dead letter queue (decision 089) ----
-
-// What pg-boss gives the worker for a dead-lettered job: the original job's
-// data, plus which queue and job it came from (includeMetadata).
-export type DeadLetterJob = {
-  id: string;
-  data: BookingEmailJob;
-  sourceName: string | null;
-  sourceId: string | null;
-  sourceRetryCount: number | null;
-  sourceOutput?: unknown;
-};
-
-export type DeadLetterDeps = {
-  monitoringOn: () => boolean;
-  report: typeof reportAlert;
-  flush: (timeoutMs: number) => Promise<boolean>;
-};
-
-const realDeadLetterDeps: DeadLetterDeps = {
-  monitoringOn: isMonitoringOn,
-  report: reportAlert,
-  flush: flushMonitoring,
-};
-
-// Log it, report it, and only then let pg-boss mark the job completed:
-// if the event can't be handed over (flush times out), throw, so pg-boss
-// retries the job (up to DEAD_LETTER_QUEUE_OPTIONS.retryLimit). Without
-// Sentry (no DSN) the log line is the report and the job completes.
-// Ids only: never the address the email was for.
-export async function runDeadLetterJob(
-  job: DeadLetterJob,
-  deps: DeadLetterDeps = realDeadLetterDeps,
-): Promise<void> {
-  const output = job.sourceOutput as { error?: unknown } | null | undefined;
-  const details = {
-    deadLetterJobId: job.id,
-    bookingId: job.data.bookingId,
-    sourceQueue: job.sourceName ?? "unknown",
-    sourceJobId: job.sourceId ?? "unknown",
-    attempts: (job.sourceRetryCount ?? 0) + 1,
-    reason:
-      typeof output?.error === "string"
-        ? redactSecrets(output.error)
-        : "unknown",
-  };
-  getLogger().warn(details, "[jobs] email job dead-lettered");
-  if (!deps.monitoringOn()) return;
-  deps.report(ALERTS.deadLetter, details);
-  if (!(await deps.flush(5000))) {
-    throw new Error("dead letter not handed to error monitoring; will retry");
-  }
-}
-
-export async function startDeadLetterWorker(
-  boss: PgBoss,
-  deps: DeadLetterDeps = realDeadLetterDeps,
-  pollingIntervalSeconds = 30,
-): Promise<string> {
-  // Rare jobs, so a slower poll than the email queues. includeMetadata
-  // gives sourceName / sourceId (where the job came from).
-  const options = {
-    batchSize: 1,
-    pollingIntervalSeconds,
-    includeMetadata: true,
-  } as const;
-  return boss.work<BookingEmailJob, void, typeof options>(
-    QUEUES.deadLetter,
-    options,
-    async ([job]) => {
-      if (!job) return;
-      await runWithLogger(
-        rootLogger.child({ jobId: job.id, queue: QUEUES.deadLetter }),
-        () => runDeadLetterJob(job, deps),
-      );
-    },
   );
 }

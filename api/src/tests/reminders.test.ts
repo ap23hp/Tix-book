@@ -200,7 +200,10 @@ describe("sending a reminder (checked when the job runs)", () => {
 
     const result = await runReminderJob({
       id: "job-moved",
+      name: QUEUES.eventReminder,
       data: { bookingId: booking.id },
+      retryCount: 0,
+      retryLimit: 5,
     });
     expect(result.status).toBe("completed");
     expect(result.output).toEqual({

@@ -5,7 +5,6 @@ import {
   beforeAll,
   afterAll,
   beforeEach,
-  jest,
 } from "@jest/globals";
 import { execFile } from "node:child_process";
 import express from "express";
@@ -14,7 +13,8 @@ import * as Sentry from "@sentry/node";
 import type { ErrorEvent } from "@sentry/node";
 import { errorHandler } from "../app.js";
 import { HttpError } from "../lib/errors.js";
-import { runDeadLetterJob, type DeadLetterJob } from "../lib/jobs.js";
+import { EmailSendError } from "../lib/email.js";
+import { QUEUES, runEmailJob } from "../lib/jobs.js";
 import {
   ALERTS,
   captureServerError,
@@ -31,6 +31,12 @@ import { fakeTransport, type SentEvent } from "./fixtures/fake-transport.js";
 // with our options, whose transport hands each event to an array.
 
 const FAKE_DSN = "https://public@example.invalid/1";
+
+// A secret inside an error message. Kept up here on purpose: Sentry sends
+// the source lines around each stack frame (code, not data), so a literal
+// next to the call would show up in those lines, not in the scrubbed data.
+const SECRET_IN_MESSAGE =
+  "Resend rejected the address: postgresql://u:s3cret@h/db";
 
 describe("when Sentry is off (no SENTRY_DSN, tests, CI)", () => {
   it("has no options without a DSN, or in a test run even with one", () => {
@@ -51,16 +57,12 @@ describe("when Sentry is off (no SENTRY_DSN, tests, CI)", () => {
     expect(Sentry.lastEventId()).toBeUndefined();
   });
 
-  it("a dead-lettered job is logged and completes without Sentry", async () => {
-    const report = jest.fn();
-    await expect(
-      runDeadLetterJob(deadJob(), {
-        monitoringOn: () => false,
-        report,
-        flush: async () => false,
-      }),
-    ).resolves.toBeUndefined();
-    expect(report).not.toHaveBeenCalled();
+  it("a given-up email job is still dead-lettered without Sentry", async () => {
+    const result = await runEmailJob(emailJob(0), async () => {
+      throw new EmailSendError("Resend answered 401", false);
+    });
+    expect(result.status).toBe("deadletter");
+    expect(Sentry.lastEventId()).toBeUndefined();
   });
 });
 
@@ -290,49 +292,53 @@ describe("with Sentry running (fake transport)", () => {
     });
   });
 
-  it("dead letter: reported and completed when the flush succeeds", async () => {
-    await runDeadLetterJob(deadJob());
+  it("dead letter, both paths: the same grouped event, job and booking ids, no secret", async () => {
+    // (a) permanent error on the first attempt
+    await runEmailJob(emailJob(0), async () => {
+      throw new EmailSendError(SECRET_IN_MESSAGE, false);
+    });
+    // (b) a retryable error on the last allowed attempt
+    await runEmailJob(emailJob(5), async () => {
+      throw new EmailSendError("Resend answered 503", true);
+    });
     await Sentry.flush(1000);
 
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({
-      message: "Email job dead-lettered",
-      extra: {
-        deadLetterJobId: "dlq-1",
-        bookingId: "booking-1",
-        sourceQueue: "email.booking-confirmed",
-        sourceJobId: "job-1",
-        attempts: 6,
-        reason: "Resend rejected the address: [redacted]".replace(
-          "[redacted]",
-          "postgresql://[redacted]",
-        ),
-      },
-    });
-    expect(JSON.stringify(sent[0])).not.toContain("s3cret");
-  });
-
-  it("dead letter: the job fails (pg-boss retries it) when the flush doesn't succeed", async () => {
-    await expect(
-      runDeadLetterJob(deadJob(), {
-        monitoringOn: () => true,
-        report: () => {},
-        flush: async () => false,
+    expect(sent).toHaveLength(2);
+    for (const event of sent) {
+      expect(event).toMatchObject({
+        message: "Email job dead-lettered",
+        level: "error",
+        fingerprint: ["email-dead-letter"],
+        tags: expect.objectContaining({ alert: "dead-letter" }),
+        extra: expect.objectContaining({
+          jobId: "job-1",
+          bookingId: "booking-1",
+          queue: QUEUES.bookingConfirmed,
+        }),
+      });
+    }
+    // Sent in parallel, so in either order: find each by its attempt count
+    const extras = sent.map((event) => event.extra);
+    expect(extras).toContainEqual(
+      expect.objectContaining({
+        attempts: 1,
+        reason: "Resend rejected the address: postgresql://[redacted]",
       }),
-    ).rejects.toThrow("will retry");
+    );
+    expect(extras).toContainEqual(
+      expect.objectContaining({ attempts: 6, reason: "Resend answered 503" }),
+    );
+    expect(JSON.stringify(sent)).not.toContain("s3cret");
   });
 });
 
-function deadJob(): DeadLetterJob {
+function emailJob(retryCount: number) {
   return {
-    id: "dlq-1",
+    id: "job-1",
+    name: QUEUES.bookingConfirmed,
     data: { bookingId: "booking-1" },
-    sourceName: "email.booking-confirmed",
-    sourceId: "job-1",
-    sourceRetryCount: 5,
-    sourceOutput: {
-      error: "Resend rejected the address: postgresql://u:s3cret@h/db",
-    },
+    retryCount,
+    retryLimit: 5,
   };
 }
 
