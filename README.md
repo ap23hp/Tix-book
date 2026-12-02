@@ -36,18 +36,16 @@ removed, the same kind of test sold 10 seats for 5 places.
 ## Architecture
 
 ```mermaid
-flowchart LR
-    B["Browser"] --> V["Vercel: Next.js 16<br/>Server Components"]
-    V -->|"/api/* rewrite<br/>(first-party cookie)"| R["Render: Express 5 API"]
-    V -->|"server-side fetch"| R
-    R -->|"Prisma"| N[("Neon PostgreSQL<br/>+ pg-boss queue")]
-    R -->|"cache, rate limits"| U[("Upstash Redis")]
-    N -->|"email jobs"| W["pg-boss worker<br/>(in the API)"]
-    W -->|"HTTP API"| E["Resend"]
+flowchart TB
+    B["Browser"] -->|"pages, /api/* rewrite"| V["Vercel: Next.js 16"]
+    V -->|"server-side fetch, /api/*"| R["Render: Express 5 API"]
     B -->|"pays on Stripe's page"| S["Stripe Checkout"]
     S -->|"signed webhook"| R
+    R --> N[("Neon PostgreSQL<br/>data + pg-boss jobs")]
+    R --> U[("Upstash Redis<br/>cache, rate limits")]
+    R -->|"email jobs, worker in the API"| E["Resend"]
     R -->|"errors, alerts"| Y["Sentry"]
-    G["GitHub Actions CI<br/>lint, tests, Docker, e2e"] -.->|"must pass before merge"| M["main"]
+    G["GitHub Actions CI"] -->|"must pass to merge"| M["main branch"]
     M -.->|"auto deploy"| V
     M -.->|"auto deploy"| R
 ```
