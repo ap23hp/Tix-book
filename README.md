@@ -142,7 +142,7 @@ You need Node.js 22 and a PostgreSQL database for development (for example a fre
 
 **Environment variables.** Each app has an example file with every variable it reads, with placeholder values and a comment on each:
 
-- [`api/.env.example`](./api/.env.example) → copy to `api/.env`: `DATABASE_URL` (the dev database), `SEED_ALLOWED_HOST` (the seed refuses to run on any other host), optional `PORT`, and the optional `GOOGLE_*` settings for "Continue with Google"
+- [`api/.env.example`](./api/.env.example) → copy to `api/.env`: `DATABASE_URL` (the dev database), `SEED_ALLOWED_HOST` (the seed refuses to run on any other host), optional `PORT`, `LOG_LEVEL`, and the optional `GOOGLE_*` settings for "Continue with Google"
 - [`web/.env.example`](./web/.env.example) → copy to `web/.env.local`: `API_URL`, the address of your local API
 
 Email (optional): put a Resend API key, `EMAIL_FROM` and `EMAIL_SANDBOX_ALLOWLIST` (your own address) in `api/.env`. Without a key, emails are skipped and logged; bookings work the same. `npm run email:test` sends one sample email to the allowlisted address. Start the API from the `api/` folder, so its `.env` is found.

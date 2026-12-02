@@ -6,6 +6,7 @@ import {
   enqueueEventReminderEmail,
 } from "./jobs.js";
 import { lockEvent } from "./bookings.js";
+import { getLogger } from "./logger.js";
 import { prisma } from "./prisma.js";
 import { seatsTakenByEvent } from "./seats.js";
 import { stripeGateway } from "./stripe.js";
@@ -105,7 +106,10 @@ async function fulfilCheckout(session: Stripe.Checkout.Session) {
       : session.payment_intent?.id;
   if (!bookingId || !paymentIntentId) {
     // Not one of our sessions (or a bug): nothing we can match it to
-    console.error("Checkout session without booking or payment", session.id);
+    getLogger().error(
+      { sessionId: session.id },
+      "Checkout session without booking or payment",
+    );
     return;
   }
 

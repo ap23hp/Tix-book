@@ -9,7 +9,13 @@ import { HttpError } from "./lib/errors.js";
 import { paymentsRouter } from "./routes/payments.js";
 import { ticketsRouter } from "./routes/tickets.js";
 import { NO_STORE, noStoreByDefault } from "./lib/cache-headers.js";
+import { getLogger } from "./lib/logger.js";
+import { requestContext } from "./middleware/request-context.js";
 const app = express();
+
+// First, so every request (even a 404 or a Stripe webhook) gets a request
+// id, an X-Request-Id header and a log line (decision 084)
+app.use(requestContext());
 
 // How many proxies sit in front of the API, so req.ip is the visitor's IP
 // (used for rate limiting) and not the proxy's. 0 locally (no proxy).
@@ -49,8 +55,9 @@ app.use((_req, res) => {
 });
 
 // Any error thrown in a route ends up here.
-// Always replies with the same shape: { error, details? }
-const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+// Always replies with the same shape: { error, details? }, plus requestId
+// on a 500. Exported so a test can mount it behind a route that throws.
+export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   // An error is never cached, even if the route had allowed it
   res.set("Cache-Control", NO_STORE);
   // Errors we threw on purpose (404, 400 with details, ...)
@@ -68,9 +75,15 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
-  // Anything else is a bug: log it, but never send the details to the client
-  console.error(err);
-  res.status(500).json({ error: "Something went wrong" });
+  // Anything else is a bug: log it, but never send the details to the
+  // client. The requestId is the one detail it gets: quoted back to me, it
+  // finds this exact log line (decision 084). 4xx answers don't need it:
+  // they say what was wrong.
+  getLogger().error({ err }, "unhandled error");
+  res.status(500).json({
+    error: "Something went wrong",
+    requestId: res.locals.requestId,
+  });
 };
 
 app.use(errorHandler);

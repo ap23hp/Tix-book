@@ -5,6 +5,7 @@
 // HTTP, not SMTP: Render's free plan blocks outgoing SMTP ports.
 
 import { CircuitBreaker, CircuitOpenError } from "./circuit-breaker.js";
+import { getLogger } from "./logger.js";
 
 export type EmailMessage = {
   to: string;
@@ -199,7 +200,7 @@ export async function sendEmail(
 // 5 timeouts or 5xx answers in a row → stop calling Resend for 60 seconds.
 // Only retryable errors count: a refused address means Resend is up.
 export function createEmailBreaker(
-  log: (line: string) => void = (line) => console.log(line),
+  log: (line: string) => void = (line) => getLogger().warn(line),
   now?: () => number,
 ): CircuitBreaker {
   return new CircuitBreaker({
@@ -226,7 +227,7 @@ function emailSettings(): EmailSettings {
     sender:
       emailGateway.sender !== undefined ? emailGateway.sender : realSender(),
     allowlist: parseAllowlist(process.env.EMAIL_SANDBOX_ALLOWLIST),
-    log: (line) => console.log(line),
+    log: (line) => getLogger().info(line),
     breaker: emailBreaker,
   };
 }

@@ -80,7 +80,6 @@ describe("key prefix", () => {
 
 describe("circuit breaker around Redis", () => {
   it("stops calling a failing Redis after 3 failures, tries again after 30 s", async () => {
-    jest.spyOn(console, "warn").mockImplementation(() => {});
     let now = 0;
     const get = jest.fn(() => Promise.reject(new Error("timeout")));
     const failing = { get } as unknown as KeyValueStore;

@@ -1705,3 +1705,35 @@ timer goes through it, so it can't be forgotten again.
 
 **Interview line:** "A timer you don't clear keeps the Node process alive; in Jest that shows
 up as a force-killed worker, so every safety timeout in a test is cleared in a `finally`."
+
+## Structured logs with pino (#101, 2 Dec 2026)
+
+**Structured log:** each line is a JSON object with named fields (`level`, `time`, `msg`,
+`requestId`, `status`...), not a sentence. A tool can filter on a field instead of guessing
+at text.
+
+**Child logger:** `logger.child({ requestId })` returns a logger that adds those fields to
+every line it writes.
+
+**AsyncLocalStorage:** Node keeps a value for "the work in progress" across `await`s. The
+middleware stores the request's child logger there, and `getLogger()` reads it. So
+`email.ts` logs with the request id without anyone passing it in.
+
+**Redaction:** pino replaces listed paths (`req.headers.cookie`, `*.email`...) with
+`[Redacted]` before writing. Error messages are cleaned separately (`redactSecrets`),
+because a database error can contain a host name or a connection string.
+
+**Interview line:** "Logs are JSON lines with a level and a request id on every line, and
+personal data never goes in them: ids instead of emails, redaction as a safety net."
+
+## Request IDs (#101, 2 Dec 2026)
+
+**What:** a random id per request. It goes back in the `X-Request-Id` header, onto every log
+line of that request, and into the body of a 500. A user quotes it; I search the logs for
+it.
+
+**Why our own:** anything the browser can set is user input. A client could send a fake or
+harmful `x-request-id`, and we'd write it into every log line. So we always generate it.
+
+**Interview line:** "I generate a request id at the edge of my service, return it in a
+header and put it on every log line; I never trust one sent by the client."

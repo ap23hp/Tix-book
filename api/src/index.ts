@@ -1,5 +1,6 @@
 import app from "./app.js";
 import { startJobs, stopJobs } from "./lib/jobs.js";
+import { rootLogger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { storeKind } from "./lib/redis.js";
 import {
@@ -17,9 +18,9 @@ const PORT = Number(process.env.PORT) || 4000;
 await startJobs({ workers: true });
 
 const server = app.listen(PORT, () => {
-  console.log(`API running on port ${PORT}`);
+  rootLogger.info({ port: PORT }, "API running");
   // Which store the cache and rate limits use (never the URL or token)
-  console.log(`[redis] cache and rate limits use: ${storeKind}`);
+  rootLogger.info(`[redis] cache and rate limits use: ${storeKind}`);
 });
 
 // Render sends SIGTERM before stopping the service (deploys, restarts);
@@ -31,7 +32,12 @@ const shutdown = createShutdown(
     stopJobs: () => stopJobs(JOBS_STOP_TIMEOUT_MS),
     disconnectDb: () => prisma.$disconnect(),
   },
-  { exit: (code) => process.exit(code), log: (line) => console.log(line) },
+  // process.exit is safe for the logs: pino writes what it still has
+  // buffered synchronously on exit
+  {
+    exit: (code) => process.exit(code),
+    log: (line) => rootLogger.info(line),
+  },
 );
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
