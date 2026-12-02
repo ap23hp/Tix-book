@@ -481,33 +481,42 @@ Testing approach, accessibility checks, known issues and things to review.
 - Seen in the same logs: `rndr-id` reaches a free service (the `rndrId` field is on request
   lines), and Render's JSON lines show our fields.
 
-## Error monitoring and the dead letter worker (#102, 2 Dec 2026)
+## Error monitoring and dead-letter alerts (#102, 2 Dec 2026)
 - **New tests:**
-  - `monitoring.test.ts` (17): off without a DSN and in tests; options (environment,
+  - `monitoring.test.ts` (16): off without a DSN and in tests; options (environment,
     release from `RENDER_GIT_COMMIT`, nothing personal collected, no tracing); `scrubEvent`
     on its own; with a real Sentry client and a fake transport, nothing personal or secret
     leaves (cookie, authorization, body password, query email, user, breadcrumb, a
     connection string in the message); a 500 sent once with its `request_id`, a 4xx not
     sent; alerts grouped (fixed message and fingerprint, `alert` tag, ids only);
-    `SENTRY_VERIFY`; dead letter reported, or failed when the flush fails.
+    `SENTRY_VERIFY`; a given-up email job on both paths sends the same grouped event with
+    job and booking ids and the secret removed; without Sentry it is still dead-lettered.
   - **In child processes:** an uncaught exception is sent, then exit 1, our shutdown
     doesn't run; an unhandled rejection is sent and still ends the process (exit 1);
     SIGTERM runs requests → jobs → database → the queued event is sent → monitoring done,
     exit 0. Started with `--import` plus the fallback import, monitoring starts once;
     without a DSN it logs "off" and starts.
-  - `jobs.test.ts` (+3, real pg-boss): the dead letter queue's settings (3 retries, 60 s,
-    backoff, 30 days); the worker reports where a job came from and completes it; with a
-    failed flush the job goes to `retry`; the re-send SQL file of decision 089, run as
-    written on the test schema, puts a finished dead letter back in its queue (its worker
-    runs it), and never matches one that hasn't been handled.
+  - `jobs.test.ts`: the dead-letter alert once on path (a) (permanent error) and once on
+    path (b) (failed last attempt, `retryCount` 5 of `retryLimit` 5, an unexpected error
+    too), never for attempts 1–5 or one that worked. With real pg-boss: one alert per
+    dead-lettered job (from the last attempt only), none when a retry works; the job is
+    `created` (waiting) in the dead letter queue, kept 30 days, and `redrive({ ids })`
+    moves it back, it is sent, and the queue is empty again. The real dead letter queue
+    has `retentionSeconds` 30 days.
   - `reminders.test.ts`: a missed reminder sends the `reminderMissed` alert with the
     booking id. `shutdown.test.ts`: monitoring is the last step; if it fails, exit 1 after
     every other step.
 - **Broken on purpose** (file copied, restored, checksum matched each time): `beforeSend`
   doesn't scrub → 1 failed; 4xx captured too → 1; no `request_id` tag → 1; unhandled
   rejection mode `warn` → 1 (first hung Jest, see below); no monitoring shutdown step → 5;
-  dead letter completed when the flush fails → 1; no fingerprint → 2; no test-run guard →
-  1; re-send SQL also matching unhandled dead letters → 1.
+  no fingerprint → 2; no test-run guard → 1. Dead-letter alerts: path (a) not alerted → 4;
+  path (b) off by one (`>` instead of `>=`) → 3; alert on every failed attempt → 3;
+  `includeMetadata` off (no `retryLimit`, so the last attempt can't be seen) → 1; the
+  default 14-day retention → 2.
+- **Changed in the PR (option B, decision 089):** the first version had a worker on the
+  dead letter queue that reported and then completed each job. pg-boss's `redrive()` can't
+  move completed jobs, so the worker, its tests and a hand-written re-send SQL file were
+  removed; the email worker now sends the alert when it gives a job up.
 - **Found while testing:**
   - My first fake transport made `flush()` return true straight away, so `Sentry.close()`
     didn't wait for a send in progress and the child-process tests saw nothing.
@@ -521,11 +530,18 @@ Testing approach, accessibility checks, known issues and things to review.
     CPU busy (it compiles TypeScript with tsx); it always printed the right lines. Raised to
     45 s (Jest limit 60 s). Then: 3/3 monitoring runs under load passed, the `warn` break
     still fails, 2 full runs passed.
-  - pg-boss raises a dead letter job's `retryCount` only when it starts it again, so the
-    "retry" test checks the state and the stored error, not the count.
-  - pg-boss's `redrive()` can't re-send a dead letter our worker completed (decision 089),
-    hence the tested SQL file.
-- **Full `npm test`:** 26 suites, 268/268. Lint, Prettier and `tsc` clean.
+  - An alert event (`captureMessage`) carries a stack trace, and Sentry sends the source
+    lines around each frame: a secret written as a literal in the test showed up there,
+    while the scrubbed `extra.reason` was correct. Our code holds no secrets, so the test
+    now keeps the literal away from the frames; recorded in decision 087 with the machine
+    details Sentry adds (CPU, memory, locale, package list).
+  - The two alert events of one test arrive in either order (sent in parallel): matched
+    by content, not position.
+  - Sentry prints a `console.warn` once in `monitoring.test.ts`: Jest doesn't allow
+    `module.register()`, so Sentry's diagnostics-channel hooks (used for spans) aren't
+    registered. Only in Jest; we record no spans.
+- **Full `npm test`:** 26 suites, 267/267 (twice). Lint, Prettier and `tsc` clean.
 - **Not checked yet (after deploy):** the start-up check event in Sentry (environment
   `production`, release = commit); that the 3 alert rules email me; that Render's new start
-  command still logs the shutdown lines.
+  command still logs the shutdown lines; `pgboss.queue` shows `retention_seconds` 2592000
+  for `email.dead-letter` (read-only SELECT).

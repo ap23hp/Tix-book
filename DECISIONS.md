@@ -794,8 +794,7 @@ real worker on real queues with 1-2 s delays.
 `>=22.12.0 <25` (local is 22; Render's docs say services created since 21 Oct 2026
 default to 24.22.1, and Render reads `engines` if nothing else sets the version).
 Trade-off: a confirmed booking whose email fails 6 times stays in the dead letter queue
-until someone re-sends it. *Updated 2 Dec 2026 (#102):* a dead letter is now logged and
-reported to Sentry, and decision 089 explains how to find and re-send one. The pgboss
+until someone redrives it; nobody is alerted yet (monitoring is phase 8). The pgboss
 schema is created in the production database on the first deploy.
 Revisit if: emails need to go out faster (lower polling), or job volume grows.
 
@@ -2104,6 +2103,10 @@ cookies, body, query string and env, cuts the URL at `?`, deletes `user`, `bread
 connection string in an error message is removed. Tested end to end with a real Sentry
 client and a fake transport: a request with a cookie, an authorization header, a password
 in the body, an email in the query, a user and a breadcrumb sends none of them.
+**Still sent (seen in a test event), none of it personal:** the source lines around each
+stack frame (Sentry's ContextLines; our own code, which holds no secrets: they come from
+environment variables; `captureMessage` alerts carry a stack trace too), the runtime, OS,
+CPU, memory and locale of the server, and the list of installed packages with versions.
 **Trade-off accepted:** events have less to debug with (no body, no local variables, no
 breadcrumbs); the request id (084) links an event to its log lines instead. `scrubEvent`
 matches by name, so a new kind of field could slip through until it's added.
@@ -2148,60 +2151,88 @@ alerts nobody; the log line is still there.
 **What changes at scale:** alerts routed by severity (page for errors, chat for warnings),
 SLO-based alerts (error rate) instead of per-event ones, a weekly review of noisy alerts.
 
-## 089 — The dead letter worker: report, then complete
+## 089 — Dead-letter alerts
 Date: 2026-12-02 (issue #102)
-**Problem:** a confirmation or reminder email that fails 6 times (decision 051) went to
-`email.dead-letter` and stayed there; nobody was told.
+**Problem:** a confirmation or reminder email that pg-boss gives up on goes to
+`email.dead-letter` (decision 051) and waits there; nobody is told. I need one alert per
+given-up job, and the job must still be there to redrive once I've fixed the cause.
+**How a job gets there (pg-boss 12.39, read in its source):**
+- **(a)** our worker returns `deadletter` for an error a retry can't fix (bad key, refused
+  address): pg-boss fails it at once and copies it to the dead letter queue
+- **(b)** a failed attempt is retried while `retry_count < retry_limit`; when it fails with
+  `retry_count = retry_limit` it is `failed` and copied there. `retry_count` goes up when
+  pg-boss hands the job out again after an attempt has started, so it is the number of
+  earlier attempts: the email queues (`retryLimit: 5`) give up after attempt 6, whose
+  `retryCount` is 5
 **Options considered:**
-(A) leave it, and check the queue by hand
-(B) **a worker on the dead letter queue that logs the job, reports it to Sentry and
-completes it once the report is handed over**
-(C) report from the email worker on the last attempt: it can't know an attempt is the last
-when the error is permanent (straight to the dead letter queue)
-**Choice and why:** (B). pg-boss gives each dead letter job where it came from
-(`sourceName`, `sourceId`, `sourceRetryCount`, `sourceOutput`, with `includeMetadata`).
-The worker logs a warning with those ids (no address), then, if Sentry is on, calls
-`reportAlert(deadLetter)` and `Sentry.flush(5000)`:
-- flush succeeds → the job completes
-- flush fails → the job **fails**, so pg-boss retries it: the dead letter queue has its
-  own `retryLimit: 3`, `retryDelay: 60`, `retryBackoff: true` (pg-boss waits 60 s × 2ⁿ ×
-  1–2: about 1–2, 2–4, then 4–8 minutes); after that it stays `failed`, and the log
-  lines are still there
-- Sentry off (no DSN) → log and complete
-Dead letter jobs are kept 30 days (`deleteAfterSeconds: 2592000`). `startJobs` runs
-`updateQueue` on every start, so the existing production queue gets these settings: that
-changes pg-boss's own config rows in the production database at start-up (not a Prisma
-migration). One job at a time, polling every 30 s.
-**Limits found:** `flush()` returning true means the event was handed to the transport, not
-that Sentry accepted it. A retry after a failed flush may send the same event twice; it
-lands in the same issue (fixed fingerprint). pg-boss's `redrive()` only moves dead letter
-jobs that haven't run yet (state before `active`), so it can't re-send one our worker
-completed.
-**How to find and re-send a dead letter (by hand, Neon SQL editor, production branch):**
-1. Read-only first:
+(A) a worker on the dead letter queue that reports each job to Sentry, then completes it
+(the first version of this PR)
+(B) **no worker on the dead letter queue; the email worker sends the alert at the moment it
+gives a job up, on either path**
+**Choice and why:** (B). With (A) every reported job is `completed`, and pg-boss's
+`redrive()` only moves dead letter jobs that haven't run yet (state before `active`), so it
+could never redrive them; completed jobs are also deleted after 7 days
+(`deleteAfterSeconds` default). With (B) they stay `created` (waiting), and `redrive()`
+works as designed.
+- **When:** in `runEmailJob`, after the attempt: result `deadletter` (path a), or `failed`
+  with `retryCount >= retryLimit` (path b). Never for an attempt that will be retried. The
+  worker gets `retryLimit` with `includeMetadata: true`.
+- **What:** `reportAlert(deadLetter)`: the same grouped event either way (decision 088:
+  fingerprint `email-dead-letter`, tag `alert:dead-letter`), `extra` = `jobId`, `bookingId`,
+  `queue`, `attempts`, `reason` (the stored error name, `redactSecrets` applied); never an
+  address. The same fields go into a `warn` log line, with or without Sentry.
+- **Kept 30 days:** pg-boss deletes a waiting job once its `keep_until` has passed, which is
+  set when it arrives: now + the dead letter queue's `retention_seconds`, default 14 days.
+  `retentionSeconds: 30 days` for that queue only (`DEAD_LETTER_QUEUE_OPTIONS`); the email
+  queues keep their defaults. Production's dead letter queue was created with pg-boss's
+  defaults, so `startJobs` sets it with `updateQueue` on every start (see below).
+**What `updateQueue` changes in production:** one row, `pgboss.queue` where
+`name = 'email.dead-letter'`: `retention_seconds` 1209600 → 2592000, and `updated_on` = now.
+Every other column is kept (`COALESCE` with its own value). Idempotent: each start writes
+the same value, only `updated_on` moves. It applies to jobs dead-lettered **after** it:
+a job already waiting keeps the deadline it got when it arrived. On a rollback to older
+code the row stays at 30 days (the old code never calls `updateQueue`, and only creates a
+queue that is missing). Safe: the old code has no worker on that queue either, so the only
+difference is that dead letters wait 30 days instead of 14. Undoing it would be one
+`UPDATE` of that column.
+**Limits found:** the alert is sent from the worker, before pg-boss stores the result. If
+the process dies in between, pg-boss expires the attempt and treats it as failed: on the
+last attempt the job is dead-lettered with no alert. The same for an attempt that expires
+(over 120 s) or a worker that crashes: those reach the dead letter queue without our code.
+The send to Sentry is not waited for (no flush): an event can be lost if Sentry is down;
+the log line is still written.
+**How to find and redrive dead letters:**
+1. Read-only first (Neon SQL editor, production branch):
    ```sql
    SELECT id, state, data, source_name, source_id, source_retry_count, source_output,
-          created_on, completed_on
+          created_on, keep_until
    FROM pgboss.job
    WHERE name = 'email.dead-letter'
    ORDER BY created_on DESC
    LIMIT 20;
    ```
-   `data` has the `bookingId`; `source_output` the error name. Check the booking (still
-   CONFIRMED?) and fix the cause (key, sender, allow-list) before re-sending.
-2. Re-send one: `api/scripts/resend-dead-letter.sql`, with the job's id pasted in. It
-   does what `redrive()` does for one finished job: a new job in its source queue, same
-   `data`, that queue's current retry settings; if it fails again it returns to the dead
-   letter queue. `jobs.test.ts` runs this exact file on the test schema (the source
-   queue's worker runs the new job). The email worker reads the booking fresh, so a
-   refunded booking still gets nothing; the email's idempotency key
-   (`booking-confirmed/<bookingId>`, or the reminder's key) stops a second send within
-   24 hours (Resend remembers keys for 24 hours).
-**Trade-off accepted:** re-sending is manual SQL on production, run by me; a wrong id
-re-sends the wrong email. Running it twice re-sends twice.
-**What changes at scale:** an admin page or CLI to list and redrive dead letters with an
-audit trail, alerts on dead letter queue size, a runbook per failure reason.
-Decision 051's "nobody is alerted yet" is replaced by this.
+   `data` has the `bookingId`, `source_output` the error name, `keep_until` when pg-boss
+   will delete it. Check the booking (still CONFIRMED?) and fix the cause (key, sender,
+   allow-list) before redriving.
+2. Then pg-boss's own function, which needs a running pg-boss on the production database:
+   `await boss.previewRedrive('email.dead-letter', { ids: [...] })` to see where they would
+   go, then `await boss.redrive('email.dead-letter', { ids: [...] })`, which returns how
+   many it moved. Each becomes a new job in its source queue, with that queue's retry
+   settings, and leaves the dead letter queue; if it fails again it comes back, with a
+   new alert. The email worker reads the booking fresh (a refunded booking gets nothing),
+   and the idempotency key (`booking-confirmed/<bookingId>`, or the reminder's) stops a
+   second send within 24 hours (Resend remembers keys for 24 hours). Render's free plan has
+   no Shell, so there is no place to run this yet without the production connection
+   string on my laptop: still open.
+**Tests:** an alert once on path (a), once on path (b), never for attempts 1 to 5 or one
+that worked; with real pg-boss, the job is `created` in the dead letter queue afterwards,
+kept 30 days, and `redrive({ ids })` moves it back and it is sent; the same grouped event
+through a real Sentry client for both paths.
+**Trade-off accepted:** the gaps above (expiry and crashes give no alert); redriving needs
+code run against production.
+**What changes at scale:** an admin page or CLI to list, preview and redrive dead letters
+with an audit trail; an alert on the dead letter queue's size (pg-boss's
+`warningQueueSize`), which also covers jobs that arrive without our code.
 
 ## 090 — `SENTRY_VERIFY`: one check event in production, then removed
 Date: 2026-12-02 (issue #102)

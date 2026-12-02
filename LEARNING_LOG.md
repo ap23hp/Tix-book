@@ -1787,12 +1787,16 @@ letter alert always uses `email-dead-letter`, so 50 of them are one issue with a
 **Interview line:** "I give alert events a fixed fingerprint so they group into one issue,
 and a tag so the alert rule can filter on it and throttle the emails."
 
-## A dead letter worker (#102, 2 Dec 2026)
+## Dead-letter alerts (#102, 2 Dec 2026)
 
-**Dead letter queue:** where a job goes after it failed every retry. Our worker on that
-queue logs it and reports it to Sentry, and only marks it done once the report has been
-handed over. If that fails, the job fails too, so pg-boss tries again later: the alert
-can't be lost silently.
+**Dead letter queue:** where a job goes when the queue gives up on it: an error a retry
+can't fix, or a failure on its last allowed attempt. Nothing works on that queue: the jobs
+wait there, so after fixing the cause I can move them back with `redrive()`.
 
-**Interview line:** "A job is only marked done after its side effect succeeded; if
-reporting fails, the job fails and the queue retries it."
+**Alert once:** the email worker knows when it gives a job up: it sent it to the dead
+letter queue itself, or this was the last attempt (`retryCount` has reached
+`retryLimit`). Only then does it send the alert, so a job that is retried and then works
+never alerts.
+
+**Interview line:** "I alert at the moment a job is given up, once per job, and leave it
+waiting in the dead letter queue so it can be redriven after the fix."
