@@ -794,7 +794,8 @@ real worker on real queues with 1-2 s delays.
 `>=22.12.0 <25` (local is 22; Render's docs say services created since 21 Oct 2026
 default to 24.22.1, and Render reads `engines` if nothing else sets the version).
 Trade-off: a confirmed booking whose email fails 6 times stays in the dead letter queue
-until someone redrives it; nobody is alerted yet (monitoring is phase 8). The pgboss
+until someone re-sends it. *Updated 2 Dec 2026 (#102):* a dead letter is now logged and
+reported to Sentry, and decision 089 explains how to find and re-send one. The pgboss
 schema is created in the production database on the first deploy.
 Revisit if: emails need to go out faster (lower polling), or job volume grows.
 
@@ -2001,3 +2002,222 @@ service and passed to every service the request touches, so one id follows it en
 accepted only from our own gateway (stripped from outside traffic); the id shown on the
 error page so support can find the request; the id stored in every queued job a request
 creates, to follow work across the queue.
+
+## 085 — Start command: `node --import ./dist/instrument.js dist/index.js`, never `npm start`
+Date: 2026-12-02 (issue #102)
+**Problem:** Render's start command was `npm start`. When Render stopped the old instance,
+the graceful shutdown (decision 080) never ran: a restart at 11:03 and a deploy at 11:08
+(2 Dec) logged no `[shutdown]` line at all, so requests in progress, the email job being
+sent and the database pool were cut off by SIGKILL. With `npm start`, `npm` is the process
+Render signals. npm 10.9.2 (`@npmcli/run-script`, `signal-manager.js`) forwards SIGTERM to
+its child, but its child is `sh -c "node dist/index.js"`, not node. The evidence shows
+SIGTERM never reached our handler; exactly where it stopped (npm, or `sh`) isn't proven.
+Sentry adds a second need: with ESM it must be loaded with `node --import` before the app
+(Sentry's docs), so the start command has to change anyway.
+**Evidence, after changing the command to `node dist/index.js` at 11:08:** restart at 11:10;
+the new instance logged "API running" at 11:11:01; the old one logged `SIGTERM: stopping`,
+requests, jobs and database `done` at 11:11:06, about 20 ms in all, and exited 0.
+**Options considered:**
+(A) keep `npm start` and add `exec` to the script so `sh` is replaced by node: still depends
+on how npm and `sh` handle signals, which is what failed
+(B) **`node` directly**, with `--import ./dist/instrument.js` so Sentry starts first
+(C) `node dist/index.js` and load Sentry with a normal first `import` in `index.ts`: works for
+our own errors, but Sentry's docs say auto-instrumentation (Express) needs the `--import`
+hook in ESM
+**Choice and why:** (B), on Render (Start Command), in the Dockerfile's `CMD` and in
+`package.json`'s `start` script: one command everywhere. `index.ts` also imports
+`./instrument.js` first, as a fallback if someone starts it without `--import`; `instrument.ts`
+runs once either way (an ESM module is evaluated once; tested in a child process).
+**Why CI didn't catch it:** the `api-docker` job (decision 077) checks that `docker stop`
+ends with exit code 0, but the Dockerfile's `CMD` already used `node` directly. CI never
+runs Render's start command, which lives in Render's settings, not in the repo.
+**Render's docs (read 2 Dec):** during a deploy, SIGTERM goes to the old instance about
+60 s after the new one is live; SIGKILL follows after the shutdown delay (default 30 s,
+1–300 s). Observed: SIGTERM about 5 s after the new instance was up, not 60 s. A restart is a
+deploy of the same commit. Still not explained: `npm start` ran twice about 20 s apart in one
+deploy (to check: filter Render's logs by instance).
+**Trade-off accepted:** Render's start command is a setting outside the repo, so a change to
+`package.json`'s `start` script doesn't reach production by itself; I must change both.
+**What changes at scale:** the start command lives in code (`render.yaml`, or the image's
+`CMD` with Render running the image), so one review covers it; a deploy check that the
+old instance logged its shutdown; an init process (`tini`, `docker --init`) when the app
+runs as PID 1 and spawns children.
+
+## 086 — Error monitoring: Sentry, API only, errors only
+Date: 2026-12-02 (issue #102)
+**Problem:** a 500 in production only shows up if I happen to read Render's logs. Nothing
+tells me when an error happens, and a crash can't tell me itself.
+**Options considered:**
+(A) logs only (decision 083) and look when someone complains
+(B) **Sentry, free plan** (`@sentry/node` 11.22.0): groups the same error into one
+issue, emails on a new one, 5,000 errors a month (my period: 2 Dec – 1 Jan)
+(C) alerts from the logs: needs a log service that Render streams logs to, a second
+system to set up, and logs don't group the same error
+**Choice and why:** (B). Only error monitoring: no tracing (`tracesSampleRate` not set),
+no profiling, no Sentry logs, no session tracking. Org `apra-khanna`, EU data region,
+project `tixbook-api`. The web app gets its own project in a later PR.
+- **Off by default:** Sentry starts only with `SENTRY_DSN`, and never when
+  `NODE_ENV=test` (a DSN in a local `.env` must not make the tests send). Without a DSN the
+  API runs as before; every function in `lib/monitoring.ts` does nothing.
+- **What reaches Sentry:** a 500 from our error handler (with the `request_id` tag,
+  decision 084); an uncaught exception or an unhandled rejection (Sentry's handlers);
+  the alerts of decision 088. Not a 4xx: Sentry's Express auto-capture is switched off
+  (`shouldHandleError: false`), the error handler decides.
+- **Unhandled rejection:** `mode: "strict"`, so the process still ends, as Node does without
+  Sentry (Sentry's default, `warn`, would keep a broken process running).
+- **Crash vs graceful shutdown (tested in a child process):** on an uncaught exception
+  Sentry sends the event, then exits with code 1; our shutdown (080) does not run, as before
+  Sentry. On SIGTERM our shutdown runs; its last step is `Sentry.close(2000)`, which sends
+  what's queued: requests → jobs → database → monitoring, inside the 25 s deadline.
+- **Environment and release:** `SENTRY_ENVIRONMENT`, else `NODE_ENV`; `SENTRY_RELEASE`, else
+  `RENDER_GIT_COMMIT` (Render sets it at runtime), so each event shows which commit.
+- **Node:** `@sentry/node` 11.22.0's `engines` is `>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 ||
+  >=23.2.0`. Render runs 22.23.5 (decision 054) and I run 22.17.0: both fine. Our own
+  `engines` (`>=22.12.0 <25`) still allows 23.0–23.1, which Sentry excludes; not changed
+  (no Node update in this PR).
+**Trade-off accepted:** a third-party service sees our errors (stack traces, error messages,
+the URL path); decision 087 limits what. One more dependency in the start-up path. On a
+crash, the event is sent but requests in progress are still cut off.
+**What changes at scale:** tracing with a sample rate, release health, source maps uploaded
+in CI, an on-call rota with paging instead of email, a paid quota with spike protection.
+
+## 087 — What leaves the server: nothing personal, then scrubbed again
+Date: 2026-12-02 (issue #102)
+**Problem:** by default an error event can carry request headers (the `session` cookie),
+the body (passwords, emails), the query string, the user's IP, local variables and
+breadcrumbs (outgoing URLs). Sending any of it to Sentry would leak exactly what the logs
+are careful never to write (decision 083).
+**Options considered:**
+(A) Sentry's defaults
+(B) switch collection off in the SDK only
+(C) **switch it off in the SDK, and remove it again in `beforeSend`**
+**Choice and why:** (C), two layers. v11 removed `sendDefaultPii`; its replacement,
+`dataCollection`, collects everything when it isn't set, so every option is set to off:
+user info, cookies, headers, bodies, query params, stack-frame variables, database query
+data, queues. `httpIntegration` has breadcrumbs, sessions, spans and trace propagation off
+(no `sentry-trace` / `baggage` headers added to our calls to Stripe, Resend or Upstash);
+`beforeBreadcrumb` drops any other breadcrumb; client reports are off. Then
+`scrubEvent` (`beforeSend`, which runs for errors and messages) deletes request headers,
+cookies, body, query string and env, cuts the URL at `?`, deletes `user`, `breadcrumbs` and
+`server_name`, removes any `cookie` / `authorization` key in `extra` and contexts, and runs
+`redactSecrets` (decision 083) on exception values and messages, so a database host or
+connection string in an error message is removed. Tested end to end with a real Sentry
+client and a fake transport: a request with a cookie, an authorization header, a password
+in the body, an email in the query, a user and a breadcrumb sends none of them.
+**Trade-off accepted:** events have less to debug with (no body, no local variables, no
+breadcrumbs); the request id (084) links an event to its log lines instead. `scrubEvent`
+matches by name, so a new kind of field could slip through until it's added.
+**What changes at scale:** Sentry's server-side data scrubbing as a third layer, an
+allow-list of fields instead of a deny-list, a data processing agreement and a check of
+where the data is stored (here: the EU region).
+
+## 088 — Which errors alert me, and how
+Date: 2026-12-02 (issue #102)
+**Problem:** Sentry groups errors, but I must still be told about the few things that need
+me: a new production error, an email that will never be sent, a reminder that was missed.
+Too many emails and I'll stop reading them; the free plan has 5,000 errors a month.
+**Options considered:**
+(A) Sentry's default alert (every new issue) only
+(B) **a fixed message, fingerprint and `alert` tag for each event that isn't an exception,
+and one alert rule per kind**
+(C) send alert emails from the API through Resend: a second system to keep working
+**Choice and why:** (B). `reportAlert` sends a message with a fixed text and fingerprint,
+so every occurrence lands in **one** Sentry issue, and a tag the rules can filter on.
+Details carry ids only (job, booking, queue), never an email or a name:
+- `deadLetter`: "Email job dead-lettered", fingerprint `email-dead-letter`, tag
+  `alert:dead-letter`, level error (decision 089)
+- `reminderMissed`: "Reminder missed: event already started", `reminder-missed`, level
+  warning (from `sendEventReminderEmail`, decision 052)
+- `startupCheck`: "Error monitoring check at start-up", `startup-check`, level info
+  (decision 090)
+**Alert rules to create by hand** (Sentry → Alerts → Create alert → Issues; project
+`tixbook-api`; environment `production`; action: email me; the menu names are from
+Sentry's docs and may differ slightly in the UI):
+1. "API: new production error": when a new issue is created, or a resolved issue
+   regresses; filter: the event's tag `alert` is not set; every time.
+2. "API: email dead-lettered": when an event is seen (any new event, not only a new
+   issue); filter: tag `alert` equals `dead-letter`; at most once every 60 minutes.
+3. "API: reminder missed": same, tag `alert` equals `reminder-missed`; at most once every
+   24 hours.
+If the "event seen" condition isn't on the free plan: use "a new issue is created" plus
+"a resolved issue regresses" for 2 and 3, and resolve the issue after dealing with it, so the
+next one emails again.
+**Trade-off accepted:** a burst of the same alert is one email (the throttle), so I see the
+count in Sentry, not in my inbox. An event that is never sent (Sentry down, quota used up)
+alerts nobody; the log line is still there.
+**What changes at scale:** alerts routed by severity (page for errors, chat for warnings),
+SLO-based alerts (error rate) instead of per-event ones, a weekly review of noisy alerts.
+
+## 089 — The dead letter worker: report, then complete
+Date: 2026-12-02 (issue #102)
+**Problem:** a confirmation or reminder email that fails 6 times (decision 051) went to
+`email.dead-letter` and stayed there; nobody was told.
+**Options considered:**
+(A) leave it, and check the queue by hand
+(B) **a worker on the dead letter queue that logs the job, reports it to Sentry and
+completes it once the report is handed over**
+(C) report from the email worker on the last attempt: it can't know an attempt is the last
+when the error is permanent (straight to the dead letter queue)
+**Choice and why:** (B). pg-boss gives each dead letter job where it came from
+(`sourceName`, `sourceId`, `sourceRetryCount`, `sourceOutput`, with `includeMetadata`).
+The worker logs a warning with those ids (no address), then, if Sentry is on, calls
+`reportAlert(deadLetter)` and `Sentry.flush(5000)`:
+- flush succeeds → the job completes
+- flush fails → the job **fails**, so pg-boss retries it: the dead letter queue has its
+  own `retryLimit: 3`, `retryDelay: 60`, `retryBackoff: true` (pg-boss waits 60 s × 2ⁿ ×
+  1–2: about 1–2, 2–4, then 4–8 minutes); after that it stays `failed`, and the log
+  lines are still there
+- Sentry off (no DSN) → log and complete
+Dead letter jobs are kept 30 days (`deleteAfterSeconds: 2592000`). `startJobs` runs
+`updateQueue` on every start, so the existing production queue gets these settings: that
+changes pg-boss's own config rows in the production database at start-up (not a Prisma
+migration). One job at a time, polling every 30 s.
+**Limits found:** `flush()` returning true means the event was handed to the transport, not
+that Sentry accepted it. A retry after a failed flush may send the same event twice; it
+lands in the same issue (fixed fingerprint). pg-boss's `redrive()` only moves dead letter
+jobs that haven't run yet (state before `active`), so it can't re-send one our worker
+completed.
+**How to find and re-send a dead letter (by hand, Neon SQL editor, production branch):**
+1. Read-only first:
+   ```sql
+   SELECT id, state, data, source_name, source_id, source_retry_count, source_output,
+          created_on, completed_on
+   FROM pgboss.job
+   WHERE name = 'email.dead-letter'
+   ORDER BY created_on DESC
+   LIMIT 20;
+   ```
+   `data` has the `bookingId`; `source_output` the error name. Check the booking (still
+   CONFIRMED?) and fix the cause (key, sender, allow-list) before re-sending.
+2. Re-send one: `api/scripts/resend-dead-letter.sql`, with the job's id pasted in. It
+   does what `redrive()` does for one finished job: a new job in its source queue, same
+   `data`, that queue's current retry settings; if it fails again it returns to the dead
+   letter queue. `jobs.test.ts` runs this exact file on the test schema (the source
+   queue's worker runs the new job). The email worker reads the booking fresh, so a
+   refunded booking still gets nothing; the email's idempotency key
+   (`booking-confirmed/<bookingId>`, or the reminder's key) stops a second send within
+   24 hours (Resend remembers keys for 24 hours).
+**Trade-off accepted:** re-sending is manual SQL on production, run by me; a wrong id
+re-sends the wrong email. Running it twice re-sends twice.
+**What changes at scale:** an admin page or CLI to list and redrive dead letters with an
+audit trail, alerts on dead letter queue size, a runbook per failure reason.
+Decision 051's "nobody is alerted yet" is replaced by this.
+
+## 090 — `SENTRY_VERIFY`: one check event in production, then removed
+Date: 2026-12-02 (issue #102)
+**Problem:** after setting `SENTRY_DSN` on Render, I need to see one event arrive with the
+right environment and release, without breaking anything on purpose in production.
+**Options considered:**
+(A) a public `/debug-sentry` route that throws: anyone could call it and use up the quota
+(B) a route behind auth or a secret: more code that stays forever
+(C) **an env var read at start-up:** with `SENTRY_VERIFY` set, the API sends one info
+event ("Error monitoring check at start-up", tag `alert:startup-check`) after it starts
+**Choice and why:** (C). No route, nothing a visitor can trigger. Steps: set
+`SENTRY_VERIFY=1` on Render (that redeploys), check the event in Sentry (environment
+`production`, release = the commit), then delete the variable (another deploy). Tested:
+with it, one event; without it, none.
+**Trade-off accepted:** each start sends one event while the variable is set, and Render
+may start the API more than once (deploys, wake-ups): a few events, all in one issue. It
+needs two deploys.
+**What changes at scale:** a synthetic check after each deploy in a staging environment, and
+release health in Sentry instead of a manual look.

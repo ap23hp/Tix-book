@@ -232,20 +232,22 @@ Explain test: indexes, N+1, cache invalidation, LCP/INP/CLS
 **Goal:** run it like a production system.
 
 Tasks
-- [ ] Dockerfiles for frontend and API; docker compose for local dev
-- [ ] GitHub Actions: lint, type-check, tests on every push
-- [ ] Deploy only when tests pass
-- [ ] Health check endpoint
-- [ ] Structured logging
-- [ ] Sentry for errors, UptimeRobot for uptime, alerts
-  - UptimeRobot must point at a **Vercel-only URL** (a page that never calls the API),
+- [x] API image built and tested in CI (decision 077; no web image, no docker compose)
+- [x] GitHub Actions: lint, type-check, tests on every push; CI is the merge gate (076)
+- [x] Deploy only when tests pass: decided against for now, no deploy gate (decision 081)
+- [x] Health check endpoint
+- [x] Structured logging: pino, request IDs (#101, decisions 083–084)
+- [x] Sentry for API errors, with alerts (#102, decisions 085–090)
+- [ ] Sentry for the web app
+- [x] Uptime: no uptime checker (decision 078)
+  - If one is ever added, it must point at a **Vercel-only URL** (a page that never calls the API),
     never the API's `/health`: a check every 5 minutes would keep Render awake 24/7 (~720 of
     the workspace's 750 free hours) and Neon awake 24/7 (~180 CU-hours, over the free 100,
     which suspends the database). Decision 069.
 - [ ] Feature flag for one feature
 - [ ] Practise a rollback
 - [ ] Semantic versioning and a CHANGELOG
-- [ ] Playwright tests in CI: full booking flow
+- [x] Playwright tests in CI: full booking flow
 
 Concepts: Docker, CI/CD, automated tests, semantic versioning, feature flags, rollbacks, health checks, logging, monitoring, alerts
 Explain test: CI vs CD, health checks, feature flags, how I'd roll back
