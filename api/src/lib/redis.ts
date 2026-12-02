@@ -3,6 +3,7 @@ import "dotenv/config";
 import { createHash } from "node:crypto";
 import { CircuitBreaker } from "./circuit-breaker.js";
 import { MemoryStore, type KeyValueStore } from "./kv-store.js";
+import { getLogger } from "./logger.js";
 import { UpstashStore } from "./upstash-store.js";
 
 // Which store the cache and the rate limiter use (decisions 061, 063).
@@ -44,7 +45,7 @@ export function guarded(
     cooldownMs: 30_000,
     now,
     onStateChange: (from, to) =>
-      console.warn(`[redis] circuit ${from} -> ${to}`),
+      getLogger().warn(`[redis] circuit ${from} -> ${to}`),
   });
   return {
     get: (key) => breaker.run(() => store.get(key)),

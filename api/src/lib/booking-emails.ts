@@ -3,6 +3,7 @@ import {
   bookingConfirmedEmail,
   eventReminderEmail,
 } from "./email-templates.js";
+import { getLogger } from "./logger.js";
 import { prisma } from "./prisma.js";
 import { webUrl } from "./web-url.js";
 
@@ -103,7 +104,7 @@ export type ReminderOutcome =
 export async function sendEventReminderEmail(
   bookingId: string,
   now: Date = new Date(),
-  log: (line: string) => void = (line) => console.log(line),
+  log: (line: string) => void = (line) => getLogger().warn(line),
 ): Promise<ReminderOutcome> {
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },

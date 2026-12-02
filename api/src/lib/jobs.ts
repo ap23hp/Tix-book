@@ -6,6 +6,7 @@ import {
   sendEventReminderEmail,
 } from "./booking-emails.js";
 import { EmailSendError } from "./email.js";
+import { getLogger, rootLogger, runWithLogger } from "./logger.js";
 
 // Background jobs with pg-boss, a queue that lives in our own Postgres
 // (decision 050). A job is a row in pg-boss's tables; a worker in this same
@@ -78,7 +79,11 @@ export function startJobs(
     });
     // pg-boss reports background problems (e.g. a lost connection) as
     // 'error' events. Without a listener Node would crash the process.
-    boss.on("error", (err) => console.error("[jobs] pg-boss error:", err));
+    // Logged only, never sent to error monitoring: e.g. Neon closing idle
+    // connections when it suspends could raise these (decision 083)
+    boss.on("error", (err) =>
+      rootLogger.error({ err }, "[jobs] pg-boss error"),
+    );
     await boss.start();
     // Both email queues share one dead letter queue
     await createQueues(boss, {
@@ -206,7 +211,7 @@ export async function runEmailJob(
     }
     // Anything else (e.g. the database was unreachable): log it here, keep
     // the stored output generic, and let the retries try again
-    console.error(`[jobs] job ${job.id} failed:`, err);
+    getLogger().error({ err }, `[jobs] job ${job.id} failed`);
     return {
       id: job.id,
       status: "failed",
@@ -223,9 +228,18 @@ export async function startWorker(
 ): Promise<string> {
   // One job at a time is plenty at this size. perJobResults lets the
   // handler say "dead-letter this one now" instead of only throwing.
+  // Each job runs with its own child logger, so every line it logs (the
+  // email's lines included) carries the job id and queue (decision 084).
   return boss.work<BookingEmailJob>(
     queue,
     { batchSize: 1, pollingIntervalSeconds, perJobResults: true },
-    (jobs) => Promise.all(jobs.map((job) => run(job))),
+    (jobs) =>
+      Promise.all(
+        jobs.map((job) =>
+          runWithLogger(rootLogger.child({ jobId: job.id, queue }), () =>
+            run(job),
+          ),
+        ),
+      ),
   );
 }

@@ -1,3 +1,4 @@
+import { getLogger } from "./logger.js";
 import { KEY_PREFIX, store } from "./redis.js";
 
 // Cache for the public event list and event pages (decision 063).
@@ -75,9 +76,9 @@ export async function invalidateEvents(): Promise<void> {
   try {
     await store().incr(VERSION_KEY, Date.now() + VERSION_TTL_MS);
   } catch (err) {
-    console.warn(
-      "[cache] couldn't invalidate the event cache; old copies expire within 30 s:",
-      err instanceof Error ? err.name : "unknown error",
+    getLogger().warn(
+      { errorName: err instanceof Error ? err.name : "unknown error" },
+      "[cache] couldn't invalidate the event cache; old copies expire within 30 s",
     );
   }
 }
