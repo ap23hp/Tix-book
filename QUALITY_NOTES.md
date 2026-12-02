@@ -370,9 +370,12 @@ Testing approach, accessibility checks, known issues and things to review.
   8_000)])` never cleared its timer. The test finishes in under a second, so the timer kept
   that Jest worker alive for up to 8 s more. When the whole run ended first, Jest waited
   0.5 s, force-killed the worker and printed the warning.
-- **Why only in CI:** CI's run is short. On #96's last `main` run (`46676862395`),
-  `locking-lab` passed at 19.8 s, the last file at 23.5 s, and the warning came at 24.1 s:
-  the timer (due at ~27.5 s) was still pending. Locally a full run takes ~41 s (Neon over
+- **Why only in CI:** CI's run is short (Jest: 13.5 s). On #96's last `main` run
+  (`46676862395`; log clock times, Jest started at about 15:16:10.6), `locking-lab` passed
+  at 15:16:19.8 (about 9 s into the run), the last file at 15:16:23.5 (about 13 s), and the
+  warning came at 15:16:24.1: the timer (due at the latest about 15:16:27.8, about 17 s into
+  the run) was still pending. *(Corrected 2 Dec, #101: the first version gave these clock
+  times as seconds into the run.)* Locally a full run takes ~41 s (Neon over
   the network), so the timer always fired long before the end. A full local run never
   showed it, not with 3 workers and not with CI's missing env vars either.
 - **Why `--detectOpenHandles` didn't find it:** it forces one process (`--runInBand`), so
@@ -427,3 +430,31 @@ Testing approach, accessibility checks, known issues and things to review.
   `main`, one on the branch). That run started seconds after I stopped a local API whose
   `tsx` child was still holding port 4000. To check if it happens again: which page, and
   whether the API had answered /health yet.
+
+## Structured logs and request IDs (#101, 2 Dec 2026)
+- **New tests** (`logging.test.ts`, 15, no database, no network): JSON shape (level label,
+  ISO time, no pid/hostname); redaction of cookie, authorization, set-cookie, password,
+  token, email; connection string and Neon/Upstash host removed from a logged error's
+  message and stack (cause included); silent in tests unless `LOG_LEVEL`; `getLogger()`
+  across `await`s; 5,000 lines then `process.exit(0)` in a child process → all 5,000 on
+  stdout; a UUID `X-Request-Id` on every response, different each time; an incoming
+  `x-request-id` not reused; every line of a request has its `requestId`; the request line
+  (method, path without query string, status, duration; no cookie or query values);
+  `rndr-id` logged only when well-formed; a successful `/health` not logged; 500 body
+  `{ error, requestId }` with the header's id, and the error logged with it; 400 body
+  unchanged.
+- **Broken on purpose** (file copied, restored, checksum matched each time; logging tests
+  only): no `redact` paths → 1 failed; no `redactSecrets` in the error serializer → 2
+  failed; `next()` without `AsyncLocalStorage` → 2 failed; path with query string → 1
+  failed; incoming `x-request-id` reused → 1 failed; no `requestId` in the 500 body → 1
+  failed.
+- **Full `npm test`:** 25 suites, 246/246 (231 before + 15). No JSON log lines in the test
+  output. Lint, Prettier and `tsc` clean.
+- `kv-store.test.ts` no longer mutes `console.warn`: the Redis circuit message now goes to
+  the logger, which is silent in tests.
+- `npm audit` (2 Dec): critical, high and moderate findings, all in dev tools that were there
+  before pino (Jest, ESLint, the Prisma CLI's `effect`, `cross-spawn`); none from pino. Not
+  changed; never `--force`.
+- **Not checked yet (after deploy):** whether Render's `level` filter uses our JSON `level`;
+  whether Render sends `rndr-id` to a free service (an `rndrId` field on request lines
+  would show it).

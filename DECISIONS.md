@@ -1901,3 +1901,103 @@ before merge; a merge queue instead of "up to date" (each PR tested on top of th
 `main` without everyone rebasing); squash as the only merge method; a bypass list that names
 a role (e.g. a release manager) or a deploy bot, never everyone with admin; and
 organisation-level rulesets so every repository gets the same baseline.
+
+## 083 — Structured logs: pino, JSON lines, no personal data
+Date: 2026-12-02 (issue #101)
+**Problem:** the API logged with `console.*`: free text, no level a tool can filter on, and
+nothing tying the lines of one request together. A logged error printed whatever its message
+held, and a database driver error can contain the database host (Prisma: "Can't reach
+database server at `ep-….neon.tech:5432`") or, in the worst case, a connection string.
+**Options considered:**
+(1) keep `console.*` with better messages: no dependency, but still text; levels and context
+by convention only
+(2) **pino** (10.4.0, checked 2 Dec): one JSON object per line, fast, child loggers (a
+logger that adds fields to every line), built-in path redaction, ships its own types
+(3) winston: more features (several outputs, formats), slower and more to configure; we
+only write to stdout
+For the request lines: (a) **our own small middleware** or (b) `pino-http` 11. pino-http's
+README doesn't say it supports Express 5, its default request serializer includes all
+request headers (so the session cookie), and it doesn't say whether the query string is
+logged, so it would need overriding anyway.
+**Choice and why:** (2) with (a).
+- **Format:** `{"level":"info","time":"<ISO>","msg":…, …fields}`. `level` is a label, not
+  pino's number (the `formatters.level` way from pino's own help page). No `pid` or
+  `hostname` on every line: Render already shows which instance wrote it.
+- **Levels:** `LOG_LEVEL`, default `info`; `silent` in tests, so test output stays clean (a
+  test that checks lines gives the logger its own stream). Missed and late reminders, open
+  circuits and cache problems are `warn`; failures are `error`.
+- **Context without passing it around:** `AsyncLocalStorage` holds the child logger of the
+  work in progress (a request, decision 084, or a pg-boss job, with `jobId` and `queue`);
+  `getLogger()` returns it, so library code (`email.ts`, `booking-emails.ts`) logs with the
+  right ids without new parameters.
+- **Never logged:** email addresses (personal data; ids are logged instead, as before),
+  passwords, tokens, cookies, auth headers. pino's `redact` replaces `req.headers.cookie`,
+  `authorization`, `set-cookie`, `password`, `token` and `email` (top level and one level
+  down) with `[Redacted]`. A safety net: the code doesn't log them on purpose.
+- **Error messages:** errors go through pino's standard serializer (type, message, stack,
+  with the cause's message and stack folded in), then `redactSecrets` removes any
+  `scheme://user:pass@…` URL and host names ending in `neon.tech` or `upstash.io`. The same
+  function will clean Sentry events (#102).
+- **pg-boss `error` events** (e.g. a lost connection) are logged at `error` only, and will
+  not be sent to error monitoring (#102): Neon closing idle connections when it suspends
+  could raise them, and each would use up the monthly error quota.
+- **The `[jobs]`, `[email]`, `[redis]`, `[cache]` prefixes stay** in the messages: decision
+  069 says to search Render's logs for "[jobs] reminder missed", and that search still
+  works. `lab/` and `scripts/` keep `console`: a person reads their output in a terminal.
+- **Exit:** pino buffers stdout and, on `process.exit`, writes what is left synchronously
+  (pino registers this for its default destination; a test logs 5,000 lines and exits at
+  once, and all 5,000 arrive). So the graceful shutdown (080) needs no extra step.
+**Render's log viewer** (render.com/docs/logging, read 2 Dec): it searches log text (plain
+text, wildcards, regex) and filters by `level` and `instance`. The docs don't say it parses
+JSON lines into fields, or how it decides a line's level. So in Render I search a field as
+text, e.g. `"requestId":"3f2c…"`. Limits: 6,000 log lines per instance in any 60 s (more
+are dropped); retention is listed for paid workspaces (Hobby: 7 days), not for free. To
+check after deploy: whether Render's `level` filter picks up our `"level":"warn"`.
+**Trade-off accepted:** JSON is harder to read in a terminal (`npm run dev | npx
+pino-pretty` makes it readable, with nothing installed). Redaction by path and by pattern is
+best effort: a secret in an unexpected field, or with no recognisable shape, still gets
+through. Logs live only in Render, for a short time, with text search only.
+**What changes at scale:** logs shipped to a log platform (Grafana Loki, Datadog, Elastic)
+that indexes the JSON fields, with longer retention and dashboards; sampling of
+high-volume info lines; alerts on log patterns (error rate per route); OpenTelemetry so
+logs, traces and metrics share the same ids; a written logging policy (what counts as
+personal data, how long logs are kept) for GDPR.
+
+## 084 — Request IDs: our own, never the client's
+Date: 2026-12-02 (issue #101)
+**Problem:** when a user reports "it said something went wrong", I can't find that request
+in the logs: lines from different requests are mixed, and nothing in the answer points to
+them.
+**Options considered:**
+(A) **generate our own id for every request** (`crypto.randomUUID()`) and ignore any
+incoming `x-request-id`
+(B) reuse an incoming `x-request-id` when it matches a strict pattern, otherwise generate
+one: what a service behind a gateway it controls would do
+(C) use the platform's id: Render documents an `Rndr-Id` header, but only in the section on
+HTTP request logs, which need a Pro workspace (render.com/docs/logging, read 2 Dec); the
+docs don't say whether a free service gets it. Vercel adds `x-vercel-id` to requests, but
+its docs don't give its format or say it reaches an external rewrite's origin.
+**Choice and why:** (A). Vercel's docs don't say an `x-request-id` sent by the browser is
+removed, so a browser can send any value through the rewrite: it is user input, and it
+would be written into every log line of that request. Nobody can choose our own UUID. If an
+`rndr-id` header arrives and looks like an id (letters, digits and `-`, at most 64), it is
+logged as a separate `rndrId` field, so our lines can be matched with Render's; it is never
+used as our id.
+- **Where the id goes:** an `X-Request-Id` header on every response (404s and Stripe
+  webhooks included: the middleware runs first); the `requestId` field of every log line
+  written during the request (decision 083); the body of a **500** answer,
+  `{ error: "Something went wrong", requestId }`, the one case where the user has nothing
+  else to quote. 4xx bodies stay `{ error, details? }`: they already say what was wrong,
+  and the header has the id. Sentry events get it as a tag (#102).
+- **One line per request**, when the answer is sent: method, path **without the query
+  string** (it can hold search terms or tokens), status, duration in ms. A successful
+  `/health` isn't logged: the wake-up schedule (052) and Docker's health check (077) would
+  only add noise. A failing one is.
+**Trade-off accepted:** no id is carried over from the browser or from Vercel, so a request
+can't be followed from the browser through Vercel to the API under one id; I match by time
+and path instead. A random UUID says nothing about the request (no time, no order).
+**What changes at scale:** W3C Trace Context (`traceparent`), set by the edge or the first
+service and passed to every service the request touches, so one id follows it end to end;
+accepted only from our own gateway (stripped from outside traffic); the id shown on the
+error page so support can find the request; the id stored in every queued job a request
+creates, to follow work across the queue.
