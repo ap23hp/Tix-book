@@ -194,62 +194,71 @@ authRouter.get("/google", (_req, res) => {
 });
 
 // GET /api/v1/auth/google/callback → Google sends the browser back here
-authRouter.get("/google/callback", async (req, res) => {
-  res.set("Cache-Control", "no-store");
+// Limited per IP like login: a made-up state cookie and query pass the state
+// check, and each such request would make us call Google
+authRouter.get(
+  "/google/callback",
+  limitByIp("googleCallback"),
+  async (req, res) => {
+    res.set("Cache-Control", "no-store");
 
-  const { code, state } = req.query;
-  const storedState: unknown = req.cookies?.[GOOGLE_STATE_COOKIE];
-  const codeVerifier: unknown = req.cookies?.[GOOGLE_VERIFIER_COOKIE];
+    const { code, state } = req.query;
+    const storedState: unknown = req.cookies?.[GOOGLE_STATE_COOKIE];
+    const codeVerifier: unknown = req.cookies?.[GOOGLE_VERIFIER_COOKIE];
 
-  // Missing pieces, the user pressed Cancel, or state doesn't match our cookie
-  if (
-    typeof code !== "string" ||
-    typeof state !== "string" ||
-    typeof storedState !== "string" ||
-    typeof codeVerifier !== "string" ||
-    state !== storedState
-  ) {
-    failGoogleLogin(res, "google");
-    return;
-  }
-
-  // Swap the one-time code for tokens (server to server, with our secret)
-  let idToken: string;
-  try {
-    const tokens = await getGoogle().validateAuthorizationCode(
-      code,
-      codeVerifier,
-    );
-    idToken = tokens.idToken();
-  } catch (err) {
-    // Bad/expired code, or Google couldn't be reached
-    if (err instanceof OAuth2RequestError || err instanceof ArcticFetchError) {
+    // Missing pieces, the user pressed Cancel, or state doesn't match our cookie
+    if (
+      typeof code !== "string" ||
+      typeof state !== "string" ||
+      typeof storedState !== "string" ||
+      typeof codeVerifier !== "string" ||
+      state !== storedState
+    ) {
       failGoogleLogin(res, "google");
       return;
     }
-    throw err;
-  }
 
-  // The ID token came straight from Google over HTTPS, so decoding it
-  // (without checking the signature) is safe here.
-  const claims = googleClaimsSchema.safeParse(decodeIdToken(idToken));
-  if (!claims.success) {
-    failGoogleLogin(res, "google");
-    return;
-  }
+    // Swap the one-time code for tokens (server to server, with our secret)
+    let idToken: string;
+    try {
+      const tokens = await getGoogle().validateAuthorizationCode(
+        code,
+        codeVerifier,
+      );
+      idToken = tokens.idToken();
+    } catch (err) {
+      // Bad/expired code, or Google couldn't be reached
+      if (
+        err instanceof OAuth2RequestError ||
+        err instanceof ArcticFetchError
+      ) {
+        failGoogleLogin(res, "google");
+        return;
+      }
+      throw err;
+    }
 
-  const result = await findOrCreateGoogleUser(claims.data);
-  if (!result.ok) {
-    failGoogleLogin(res, result.reason);
-    return;
-  }
+    // The ID token came straight from Google over HTTPS, so decoding it
+    // (without checking the signature) is safe here.
+    const claims = googleClaimsSchema.safeParse(decodeIdToken(idToken));
+    if (!claims.success) {
+      failGoogleLogin(res, "google");
+      return;
+    }
 
-  // From here it's the same as a password login
-  clearGoogleCookies(res);
-  const { token, expiresAt } = await createSession(result.userId);
-  res.cookie(SESSION_COOKIE, token, sessionCookieOptions(expiresAt));
-  res.redirect(302, "/");
-});
+    const result = await findOrCreateGoogleUser(claims.data);
+    if (!result.ok) {
+      failGoogleLogin(res, result.reason);
+      return;
+    }
+
+    // From here it's the same as a password login
+    clearGoogleCookies(res);
+    const { token, expiresAt } = await createSession(result.userId);
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(expiresAt));
+    res.redirect(302, "/");
+  },
+);
 
 function isUniqueConstraintError(err: unknown): boolean {
   return (

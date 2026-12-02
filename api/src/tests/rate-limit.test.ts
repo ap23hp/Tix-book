@@ -137,6 +137,23 @@ describe("per-IP limits", () => {
     ).toBe(0);
   });
 
+  it("Google sign-in callback: 10 a minute per IP, like login", async () => {
+    const ip = newIp();
+    const callback = () =>
+      request(app)
+        .get("/api/v1/auth/google/callback?code=x&state=made-up")
+        .set("X-Forwarded-For", ip)
+        .set("Cookie", "google_oauth_state=made-up");
+    // Each is turned away before Google is called (no verifier cookie),
+    // but each still counts
+    for (let i = 0; i < LIMITS.googleCallback.limit; i++) {
+      expect((await callback()).status).toBe(302);
+    }
+    const blocked = await callback();
+    expect(blocked.status).toBe(429);
+    expect(blocked.get("Retry-After")).toBe("30");
+  });
+
   it("doesn't limit routes that aren't listed (the event list)", async () => {
     const ip = newIp();
     for (let i = 0; i < 15; i++) {
