@@ -158,14 +158,24 @@ function barrier(size: number) {
     if (arrived >= size) return;
     arrived += 1;
     if (arrived === size) release();
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      allArrived,
-      new Promise((resolve) => (timer = setTimeout(resolve, 8_000))),
-    ]);
-    // Cleared, so the timer can't keep Jest's worker alive after the test
-    clearTimeout(timer);
+    await waitAtMost(allArrived, 8_000);
   };
+}
+
+// Waits for `promise`, but at most `ms`. The timer is always cleared: a
+// pending one keeps Jest's worker alive after its last test, and when the
+// whole run ends first (CI's short runs), Jest force-kills the worker and
+// prints "A worker process has failed to exit gracefully" (issue #97).
+async function waitAtMost(promise: Promise<unknown>, ms: number) {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      promise,
+      new Promise((resolve) => (timer = setTimeout(resolve, ms))),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 describe("Deadlock (caused on purpose)", () => {
@@ -192,10 +202,7 @@ describe("Deadlock (caused on purpose)", () => {
           if (holding === 2) bothHolding();
           if (waitForOther) {
             // Safety limit so a broken test fails instead of hanging
-            await Promise.race([
-              ready,
-              new Promise((r) => setTimeout(r, 8_000)),
-            ]);
+            await waitAtMost(ready, 8_000);
           }
           await lockEvent(tx, second);
           return "finished";
