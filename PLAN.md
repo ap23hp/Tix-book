@@ -72,25 +72,25 @@ An event and ticket booking app. Organisers publish events, attendees hold a sea
 **Goal:** a deployed app that lists events and lets someone create one.
 
 Tasks
-- [ ] One-page spec: users, pages, event and booking data
-- [ ] Wireframes for every page (mobile and desktop), including the booking flow
-- [ ] Database schema: users, events, bookings
-- [ ] Choose styling approach (Tailwind, CSS Modules, or a component library), log why
-- [ ] Basic design tokens: colours (checked for contrast), spacing, font sizes
-- [ ] App layout: header, navigation, footer, main content area
-- [ ] Mobile-first responsive base layout
-- [ ] Repo setup: Next.js frontend, Express API, TypeScript, ESLint, Prettier
-- [ ] Pick ORM (Prisma or Drizzle) and test runner (Vitest or Jest), log both in DECISIONS.md
-- [ ] Neon database and first migration
-- [ ] Seed script with faker
-- [ ] API: list events, get one event, create event (no auth yet)
-- [ ] Pages: event list, event detail, create-event form
-- [ ] Decide which pages are Server Components and which are Client Components, log why
-- [ ] Typed `fetchJson<T>()` helper (generics)
-- [ ] First API test and first component test
-- [ ] Add eslint-plugin-jsx-a11y; first Lighthouse run
-- [ ] Deploy: frontend to Vercel, API to Render, settings in environment variables
-- [ ] GitHub Project board set up with phase 1 tickets
+- [ ] One-page spec: users, pages, event and booking data (not in the repo: to confirm)
+- [x] Wireframes for every page (mobile and desktop), including the booking flow
+- [x] Database schema: users, events, bookings
+- [x] Choose styling approach (Tailwind, CSS Modules, or a component library), log why
+- [x] Basic design tokens: colours (checked for contrast), spacing, font sizes
+- [x] App layout: header, navigation, footer, main content area
+- [x] Mobile-first responsive base layout
+- [x] Repo setup: Next.js frontend, Express API, TypeScript, ESLint, Prettier
+- [x] Pick ORM (Prisma or Drizzle) and test runner (Vitest or Jest), log both in DECISIONS.md
+- [x] Neon database and first migration
+- [x] Seed script with faker
+- [x] API: list events, get one event, create event (no auth yet)
+- [x] Pages: event list, event detail, create-event form
+- [x] Decide which pages are Server Components and which are Client Components, log why
+- [x] Typed `fetchJson<T>()` helper (generics)
+- [x] First API test and first component test
+- [x] Add eslint-plugin-jsx-a11y; Lighthouse dropped: moved to phase 7 (022), where Core Web Vitals were measured with a script and accessibility with axe
+- [x] Deploy: frontend to Vercel, API to Render, settings in environment variables
+- [ ] GitHub Project board set up with phase 1 tickets (not in the repo: to confirm)
 
 Concepts: REST design, status codes, schema design, relationships, migrations, seeding, environment variables, Server vs Client Components, generics, async/await, wireframing, mobile-first responsive design
 Accessibility: semantic HTML, form labels, heading order, landmarks (header, nav, main)
@@ -102,19 +102,19 @@ Explain test: REST, status codes, migrations, environment variables, Server Comp
 **Goal:** organisers and attendees can sign up and log in; only organisers can create events.
 
 Tasks
-- [ ] Sign up and log in with email and password (hashed passwords)
-- [ ] Choose sessions or JWT, log the trade-off
-- [ ] Roles and permissions: organiser vs attendee
-- [ ] Google login (OAuth)
-- [ ] Protect API routes with middleware
-- [ ] Login and sign-up pages (wireframe first)
-- [ ] Header shows login state; menus change by role (organiser vs attendee)
-- [ ] Protected pages redirect to login
-- [ ] CORS set up correctly between Vercel and Render
-- [ ] CSRF protection (if using cookies)
-- [ ] Input validation on every endpoint
-- [ ] Secrets in environment variables only, never in the repo
-- [ ] Tests: login success/failure, protected route returns 401/403
+- [x] Sign up and log in with email and password (hashed passwords)
+- [x] Choose sessions or JWT, log the trade-off
+- [x] Roles and permissions: organiser vs attendee
+- [x] Google login (OAuth)
+- [x] Protect API routes with middleware
+- [x] Login and sign-up pages (wireframe first)
+- [x] Header shows login state; menus change by role (organiser vs attendee)
+- [x] Protected pages redirect to login
+- [x] CORS set up correctly between Vercel and Render
+- [x] CSRF protection (if using cookies)
+- [x] Input validation on every endpoint
+- [x] Secrets in environment variables only, never in the repo
+- [x] Tests: login success/failure, protected route returns 401/403
 
 Concepts: sessions vs JWT, password hashing, roles and permissions, OAuth, CORS, CSRF, XSS, SQL injection, secrets management, TLS/HTTPS, closures (middleware)
 Accessibility: accessible form errors, focus moves to the first error
@@ -126,24 +126,24 @@ Explain test: sessions vs JWT, CORS, CSRF vs XSS, why hash passwords
 **Goal:** a polished, reliable app good enough to show employers.
 
 Tasks
-- [ ] Search and filter events
-- [ ] Pagination on the event list (API and UI)
-- [ ] API versioning (`/api/v1/...`)
-- [ ] Consistent error format and error handling in the API
-- [ ] Loading, empty and error states on every page
-- [ ] Forms with client and server validation
-- [ ] Handle race conditions in data fetching (e.g. fast typing in search)
-- [ ] Effect cleanup to avoid memory leaks
-- [ ] Use a database transaction where two writes must succeed together
-- [ ] State management decision (local state vs context vs a library), log why
-- [ ] "My events" page ("My tickets" moved to phase 4, decision 033)
-- [ ] Reusable components: Button, Input, Select, Card, Modal, Badge, Spinner
-- [ ] Toast / notification messages for success and errors
-- [ ] Event cards and event detail page polished (image, date, price, seats left)
-- [ ] Responsive pass on every page (mobile, tablet, desktop)
-- [ ] Full keyboard navigation pass and axe DevTools pass
-- [ ] First Playwright end-to-end test: browse → open event
-- [ ] README first version, live link
+- [x] Search and filter events
+- [x] Pagination on the event list (API and UI)
+- [x] API versioning (`/api/v1/...`)
+- [x] Consistent error format and error handling in the API
+- [x] Loading, empty and error states on every page
+- [x] Forms with client and server validation
+- [x] Handle race conditions in data fetching (e.g. fast typing in search)
+- [x] Effect cleanup to avoid memory leaks
+- [x] Use a database transaction where two writes must succeed together
+- [x] State management decision (local state vs context vs a library), log why
+- [x] "My events" page ("My tickets" moved to phase 4, decision 033)
+- [x] Reusable components: Button, Input, Select, Card, Modal, Badge, Spinner
+- [x] Toast / notification messages for success and errors
+- [x] Event cards and event detail page polished (date, price, seats left; no event images in 1.0.0)
+- [x] Responsive pass on every page (mobile, tablet, desktop)
+- [x] Full keyboard navigation pass and axe DevTools pass
+- [x] First Playwright end-to-end test: browse → open event
+- [x] README first version, live link
 
 Concepts: rendering in React and Next.js, state management, hooks pitfalls (stale closures, dependency arrays), race conditions in fetching, memory leaks, pagination, API versioning, error handling, transactions, component design (props, composition, reuse)
 Accessibility: keyboard navigation, visible focus, colour contrast, skip link, modal focus trap and Escape to close, toasts announced to screen readers
@@ -213,14 +213,14 @@ Explain test: why use a queue, backoff, dead letter queue, circuit breaker
 **Goal:** fast pages and a fast API, with numbers to prove it.
 
 Tasks
-- [ ] Find and fix an N+1 query
-- [ ] Add database indexes; compare query plans before and after (`EXPLAIN ANALYZE`)
-- [ ] Connection pooling for Postgres
-- [ ] Cache the event list in Redis; invalidate when an event changes
-- [ ] Rate limiting on login and booking endpoints
-- [ ] CDN and image optimisation for the frontend
-- [ ] Measure Core Web Vitals (LCP, INP, CLS) before and after, record numbers
-- [ ] Optional: live "seats left" counter with SSE or WebSockets
+- [x] Find and fix an N+1 query
+- [x] Add database indexes; compare query plans before and after (`EXPLAIN ANALYZE`)
+- [x] Connection pooling for Postgres
+- [x] Cache the event list in Redis; invalidate when an event changes
+- [x] Rate limiting on login and booking endpoints
+- [x] CDN and image optimisation for the frontend: checked, nothing to cache at the CDN (seats left) or to optimise (no raster images) (072)
+- [x] Measure Core Web Vitals (LCP, INP, CLS) before and after, record numbers
+- [x] ~~Optional: live "seats left" counter with SSE or WebSockets~~ dropped: not built, written up instead (073)
 
 Concepts: indexing, N+1 queries, query optimisation, connection pooling, caching, cache invalidation, CDN, rate limiting, latency, Core Web Vitals
 Accessibility: live seat counter announced sensibly
@@ -238,15 +238,15 @@ Tasks
 - [x] Health check endpoint
 - [x] Structured logging: pino, request IDs (#101, decisions 083–084)
 - [x] Sentry for API errors, with alerts (#102, decisions 085–090)
-- [ ] Sentry for the web app
+- [x] ~~Sentry for the web app~~ dropped → Known limitations (README)
 - [x] Uptime: no uptime checker (decision 078)
   - If one is ever added, it must point at a **Vercel-only URL** (a page that never calls the API),
     never the API's `/health`: a check every 5 minutes would keep Render awake 24/7 (~720 of
     the workspace's 750 free hours) and Neon awake 24/7 (~180 CU-hours, over the free 100,
     which suspends the database). Decision 069.
-- [ ] Feature flag for one feature
-- [ ] Practise a rollback
-- [ ] Semantic versioning and a CHANGELOG
+- [x] ~~Feature flag for one feature~~ dropped → Known limitations (README)
+- [x] ~~Practise a rollback~~ dropped: not practised; rollback steps written down (079, README "Rollback")
+- [x] Semantic versioning and a CHANGELOG (CHANGELOG.md, tag v1.0.0)
 - [x] Playwright tests in CI: full booking flow
 
 Concepts: Docker, CI/CD, automated tests, semantic versioning, feature flags, rollbacks, health checks, logging, monitoring, alerts
@@ -258,13 +258,13 @@ Explain test: CI vs CD, health checks, feature flags, how I'd roll back
 **Goal:** real people use it; the README tells the story.
 
 Tasks
-- [ ] Run free online coding sessions and take bookings through the app
-- [ ] Collect bugs and feedback; fix and log them
-- [ ] k6 load test: e.g. 500 simulated users booking the last seats, record results
-- [ ] "How I'd scale this" write-up
-- [ ] 2–3 minute demo video and screenshots
-- [ ] Architecture diagram
-- [ ] Final README
+- [x] ~~Run free online coding sessions and take bookings through the app~~ dropped → Known limitations (README)
+- [x] ~~Collect bugs and feedback; fix and log them~~ dropped with the sessions above
+- [x] ~~k6 load test: e.g. 500 simulated users booking the last seats, record results~~ dropped → Known limitations (README)
+- [x] "How I'd scale this" write-up (README)
+- [x] Screenshots (README); demo video dropped for 1.0.0 (placeholder in the README)
+- [x] Architecture diagram (Mermaid, README)
+- [x] Final README
 
 ---
 
