@@ -1683,3 +1683,25 @@ would wait forever. And its safety timer is cleared afterwards, so it can't keep
 **Interview line:** "To test a race deterministically, I don't hope for timing: I put a
 barrier between the read and the write, so every transaction reads the same version before
 any of them writes."
+
+## A timer that keeps a test worker alive (#97, 2 Dec 2026)
+
+**What happened:** CI printed "A worker process has failed to exit gracefully" after every
+API test run. All tests passed.
+
+**How Jest workers end:** when a worker has no more test files, Jest asks it to stop and
+waits 0.5 s. Node only exits when nothing is left to wait for. A pending `setTimeout` is
+something to wait for, so the worker stays alive and Jest kills it.
+
+**The leak:** a test raced a promise against an 8 s safety timer and never cleared the
+timer. The test took under a second; the timer stayed for 8 s.
+
+**Why only CI:** CI's whole run is ~13 s, so it often ended before the 8 s were up. My local
+run is ~41 s (Neon is far away), so the timer always fired first. I reproduced it by running
+only 3 files, with the leaking one near the end.
+
+**Fix:** `waitAtMost(promise, ms)`: race, then `clearTimeout` in `finally`. Every safety
+timer goes through it, so it can't be forgotten again.
+
+**Interview line:** "A timer you don't clear keeps the Node process alive; in Jest that shows
+up as a force-killed worker, so every safety timeout in a test is cleared in a `finally`."

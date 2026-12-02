@@ -365,6 +365,27 @@ Testing approach, accessibility checks, known issues and things to review.
   `maxShutdownDelaySeconds` 1–300). Not stated: whether a free instance's spin-down sends
   SIGTERM. Not checked yet: the shutdown lines in Render's logs after the next deploy.
 
+## Jest worker "failed to exit gracefully" (#97, 2 Dec 2026)
+- **Cause:** `locking-lab.test.ts`, deadlock test: `Promise.race([ready, setTimeout(r,
+  8_000)])` never cleared its timer. The test finishes in under a second, so the timer kept
+  that Jest worker alive for up to 8 s more. When the whole run ended first, Jest waited
+  0.5 s, force-killed the worker and printed the warning.
+- **Why only in CI:** CI's run is short. On #96's last `main` run (`46676862395`),
+  `locking-lab` passed at 19.8 s, the last file at 23.5 s, and the warning came at 24.1 s:
+  the timer (due at ~27.5 s) was still pending. Locally a full run takes ~41 s (Neon over
+  the network), so the timer always fired long before the end. A full local run never
+  showed it, not with 3 workers and not with CI's missing env vars either.
+- **Why `--detectOpenHandles` didn't find it:** it forces one process (`--runInBand`), so
+  there's no worker to force-kill; Jest just waits for the timer and exits. No report.
+- **Reproduced locally** by making `locking-lab` one of the last files:
+  `npm test -- locking-lab health csrf --maxWorkers=2` → warning 3/3 runs. Control without
+  `locking-lab` (`health csrf errors`): 0/2.
+- **Fix:** a `waitAtMost(promise, ms)` helper that clears its timer in `finally`; both
+  safety timers in the file use it (the barrier already cleared its own, this copy didn't).
+  No assertion changed. After: repro command 0/3; full `npm test` 24 suites, 231/231.
+- **Broken on purpose:** `clearTimeout` removed from the helper (file copied first, restored,
+  checksum matched) → warning back 3/3.
+
 ## Open questions
 - **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066). The
   log was removed in #93 once `TRUST_PROXY_HOPS` was set, so this stays unexplained.
