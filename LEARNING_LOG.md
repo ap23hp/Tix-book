@@ -1737,3 +1737,66 @@ harmful `x-request-id`, and we'd write it into every log line. So we always gene
 
 **Interview line:** "I generate a request id at the edge of my service, return it in a
 header and put it on every log line; I never trust one sent by the client."
+
+## Error monitoring with Sentry (#102, 2 Dec 2026)
+
+**What:** when the API throws an error it didn't expect, it sends the error to Sentry.
+Sentry groups the same error into one issue and emails me when a new one appears. Logs
+tell me what happened; Sentry tells me *that* something happened.
+
+**Only what we choose:** Sentry starts only if `SENTRY_DSN` is set. Our error handler
+sends 500s, never 4xx (those are the client's mistake and would use up the free quota).
+
+**Interview line:** "Logs are for investigating, error monitoring is for being told: I
+send unexpected errors to Sentry, grouped, with the request id to find the log lines."
+
+## Loading code before the app: `node --import` (#102, 2 Dec 2026)
+
+**What:** `node --import ./dist/instrument.js dist/index.js` runs `instrument.js` before
+`index.js`. Sentry needs to start before Express is loaded, to hook into it. In an ESM
+app, `import` statements are loaded before any code runs, so "init first" inside
+`index.ts` is too late for that hook.
+
+**Interview line:** "In an ESM Node app, instrumentation goes in a separate file loaded
+with `--import`, so it starts before any of the app's modules."
+
+## Signals: run `node`, not `npm start` (#102, 2 Dec 2026)
+
+**What:** a host stops an app by sending SIGTERM to the process it started. With
+`npm start` that process is npm, which runs a shell, which runs node. On Render the signal
+never reached node, so our graceful shutdown never ran. Starting `node` directly fixed it.
+
+**Interview line:** "In production I start node directly, never through npm, so the
+stop signal reaches my app and it can shut down cleanly."
+
+## Scrubbing before sending (#102, 2 Dec 2026)
+
+**What:** two layers. First, tell the SDK not to collect personal data (cookies, headers,
+body, user). Then `beforeSend` removes it again from every event, and removes secrets from
+error messages. The second layer catches what the first misses.
+
+**Interview line:** "Nothing personal leaves the server: collection is off in the SDK,
+and a `beforeSend` hook scrubs every event again as a safety net."
+
+## Grouping alerts with a fingerprint (#102, 2 Dec 2026)
+
+**Fingerprint:** the key Sentry uses to decide which events are "the same issue". A dead
+letter alert always uses `email-dead-letter`, so 50 of them are one issue with a count, not
+50 issues. A tag (`alert: dead-letter`) lets an alert rule pick it out.
+
+**Interview line:** "I give alert events a fixed fingerprint so they group into one issue,
+and a tag so the alert rule can filter on it and throttle the emails."
+
+## Dead-letter alerts (#102, 2 Dec 2026)
+
+**Dead letter queue:** where a job goes when the queue gives up on it: an error a retry
+can't fix, or a failure on its last allowed attempt. Nothing works on that queue: the jobs
+wait there, so after fixing the cause I can move them back with `redrive()`.
+
+**Alert once:** the email worker knows when it gives a job up: it sent it to the dead
+letter queue itself, or this was the last attempt (`retryCount` has reached
+`retryLimit`). Only then does it send the alert, so a job that is retried and then works
+never alerts.
+
+**Interview line:** "I alert at the moment a job is given up, once per job, and leave it
+waiting in the dead letter queue so it can be redriven after the fix."

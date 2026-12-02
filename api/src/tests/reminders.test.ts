@@ -15,6 +15,7 @@ import {
   reminderTime,
   sendEventReminderEmail,
 } from "../lib/booking-emails.js";
+import { ALERTS, type Alert } from "../lib/monitoring.js";
 import {
   enqueueEventReminderEmail,
   QUEUES,
@@ -199,7 +200,10 @@ describe("sending a reminder (checked when the job runs)", () => {
 
     const result = await runReminderJob({
       id: "job-moved",
+      name: QUEUES.eventReminder,
       data: { bookingId: booking.id },
+      retryCount: 0,
+      retryLimit: 5,
     });
     expect(result.status).toBe("completed");
     expect(result.output).toEqual({
@@ -281,16 +285,23 @@ describe("late and missed reminders are logged", () => {
     expect(lines).toEqual([]);
   });
 
-  it("logs 'missed' when the event has already started, with no email address", async () => {
+  it("logs 'missed' and raises the grouped alert when the event has already started, with no email address", async () => {
     useFakeSender();
     const { event, booking } = await bookingForEventIn(48);
     const { lines, log } = collectLog();
+    const alerts: { alert: Alert; details: Record<string, string> }[] = [];
 
     const outcome = await sendEventReminderEmail(
       booking.id,
       new Date(event.startsAt.getTime() + MINUTE),
       log,
+      (alert, details) => alerts.push({ alert, details }),
     );
+
+    // One alert, grouped by its fixed fingerprint; ids only (decision 088)
+    expect(alerts).toEqual([
+      { alert: ALERTS.reminderMissed, details: { bookingId: booking.id } },
+    ]);
 
     expect(outcome).toEqual({ status: "skipped", reason: "event started" });
     expect(fake.sent).toHaveLength(0);

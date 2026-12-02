@@ -8,7 +8,7 @@ import { closeServer, createShutdown } from "../lib/shutdown.js";
 
 function setup(
   overrides: Partial<
-    Record<"requests" | "jobs" | "database", () => Promise<void>>
+    Record<"requests" | "jobs" | "database" | "monitoring", () => Promise<void>>
   > = {},
 ) {
   const calls: string[] = [];
@@ -17,16 +17,18 @@ function setup(
   let fireDeadline = () => {};
   let deadlineCancelled = false;
 
-  const step = (name: "requests" | "jobs" | "database") => async () => {
-    calls.push(name);
-    await overrides[name]?.();
-  };
+  const step =
+    (name: "requests" | "jobs" | "database" | "monitoring") => async () => {
+      calls.push(name);
+      await overrides[name]?.();
+    };
 
   const shutdown = createShutdown(
     {
       closeServer: step("requests"),
       stopJobs: step("jobs"),
       disconnectDb: step("database"),
+      closeMonitoring: step("monitoring"),
     },
     {
       exit: (code) => exits.push(code),
@@ -53,11 +55,11 @@ function setup(
 }
 
 describe("createShutdown", () => {
-  it("finishes requests, then jobs, then closes the database, and exits with 0", async () => {
+  it("finishes requests, then jobs, closes the database, sends monitoring last, exits with 0", async () => {
     const t = setup();
     await t.shutdown("SIGTERM");
 
-    expect(t.calls).toEqual(["requests", "jobs", "database"]);
+    expect(t.calls).toEqual(["requests", "jobs", "database", "monitoring"]);
     expect(t.exits).toEqual([0]);
     expect(t.deadlineCancelled()).toBe(true);
     expect(t.lines[0]).toBe("[shutdown] SIGTERM: stopping");
@@ -67,12 +69,12 @@ describe("createShutdown", () => {
     const t = setup();
     await Promise.all([t.shutdown("SIGTERM"), t.shutdown("SIGINT")]);
 
-    expect(t.calls).toEqual(["requests", "jobs", "database"]);
+    expect(t.calls).toEqual(["requests", "jobs", "database", "monitoring"]);
     expect(t.exits).toEqual([0]);
     expect(t.lines).toContain("[shutdown] SIGINT again: already stopping");
   });
 
-  it("still closes the database when stopping the jobs fails, then exits with 1", async () => {
+  it("still closes the database and monitoring when stopping the jobs fails, then exits with 1", async () => {
     const t = setup({
       jobs: async () => {
         throw new Error("queue unreachable");
@@ -80,8 +82,23 @@ describe("createShutdown", () => {
     });
     await t.shutdown("SIGTERM");
 
-    expect(t.calls).toEqual(["requests", "jobs", "database"]);
+    expect(t.calls).toEqual(["requests", "jobs", "database", "monitoring"]);
     expect(t.lines).toContain("[shutdown] jobs: failed: queue unreachable");
+    expect(t.exits).toEqual([1]);
+  });
+
+  it("a failed monitoring step is logged and exits with 1, after everything else", async () => {
+    const t = setup({
+      monitoring: async () => {
+        throw new Error("events not sent within 2000 ms");
+      },
+    });
+    await t.shutdown("SIGTERM");
+
+    expect(t.calls).toEqual(["requests", "jobs", "database", "monitoring"]);
+    expect(t.lines).toContain(
+      "[shutdown] monitoring: failed: events not sent within 2000 ms",
+    );
     expect(t.exits).toEqual([1]);
   });
 

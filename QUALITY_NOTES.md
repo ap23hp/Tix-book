@@ -390,6 +390,8 @@ Testing approach, accessibility checks, known issues and things to review.
   checksum matched) → warning back 3/3.
 
 ## Open questions
+- **`npm start` ran twice, about 20 s apart, in one Render deploy (2 Dec 2026), cause not
+  found.** To check: filter Render's logs by instance (two instances, or one restarted?).
 - **`[proxy]` lines missing on Render (26 Nov 2026), cause not found** (decision 066). The
   log was removed in #93 once `TRUST_PROXY_HOPS` was set, so this stays unexplained.
   Also not explained: Render stayed awake from 06:05:39 to 06:22:01 UTC with no wake-api run.
@@ -458,3 +460,88 @@ Testing approach, accessibility checks, known issues and things to review.
 - **Not checked yet (after deploy):** whether Render's `level` filter uses our JSON `level`;
   whether Render sends `rndr-id` to a free service (an `rndrId` field on request lines
   would show it).
+
+## `npm start` stopped graceful shutdown on Render (found 2 Dec 2026, fixed in #102)
+- **What happened:** with Render's start command `npm start`, a stopped instance never ran
+  our shutdown (decision 080). Restart at 11:03 and deploy at 11:08 (2 Dec): no
+  `[shutdown]` line from the old instance, so it was ended by SIGKILL with requests, a job
+  being sent and the database pool cut off. npm 10.9.2 forwards SIGTERM to its child, but
+  the child is `sh -c "node dist/index.js"`; the signal never reached node (where exactly it
+  stopped isn't proven).
+- **After** changing the start command to `node dist/index.js` (11:08): restart at 11:10,
+  new instance "API running" at 11:11:01, old instance `SIGTERM: stopping` → requests,
+  jobs, database `done` at 11:11:06, about 20 ms in all. SIGTERM came about 5 s after the
+  new instance was up; Render's docs say about 60 s.
+- **Why CI couldn't catch it:** the `api-docker` job stops the container and expects exit
+  code 0, but the Dockerfile's `CMD` already started `node` directly. Render's start command
+  is a setting in Render, not in the repo, so no test ever ran it.
+- **Fix (#102):** one command everywhere, `node --import ./dist/instrument.js dist/index.js`:
+  Render's Start Command (changed by me after merge), the Dockerfile's `CMD`, and
+  `package.json`'s `start` (decision 085).
+- Seen in the same logs: `rndr-id` reaches a free service (the `rndrId` field is on request
+  lines), and Render's JSON lines show our fields.
+
+## Error monitoring and dead-letter alerts (#102, 2 Dec 2026)
+- **New tests:**
+  - `monitoring.test.ts` (16): off without a DSN and in tests; options (environment,
+    release from `RENDER_GIT_COMMIT`, nothing personal collected, no tracing); `scrubEvent`
+    on its own; with a real Sentry client and a fake transport, nothing personal or secret
+    leaves (cookie, authorization, body password, query email, user, breadcrumb, a
+    connection string in the message); a 500 sent once with its `request_id`, a 4xx not
+    sent; alerts grouped (fixed message and fingerprint, `alert` tag, ids only);
+    `SENTRY_VERIFY`; a given-up email job on both paths sends the same grouped event with
+    job and booking ids and the secret removed; without Sentry it is still dead-lettered.
+  - **In child processes:** an uncaught exception is sent, then exit 1, our shutdown
+    doesn't run; an unhandled rejection is sent and still ends the process (exit 1);
+    SIGTERM runs requests → jobs → database → the queued event is sent → monitoring done,
+    exit 0. Started with `--import` plus the fallback import, monitoring starts once;
+    without a DSN it logs "off" and starts.
+  - `jobs.test.ts`: the dead-letter alert once on path (a) (permanent error) and once on
+    path (b) (failed last attempt, `retryCount` 5 of `retryLimit` 5, an unexpected error
+    too), never for attempts 1–5 or one that worked. With real pg-boss: one alert per
+    dead-lettered job (from the last attempt only), none when a retry works; the job is
+    `created` (waiting) in the dead letter queue, kept 30 days, and `redrive({ ids })`
+    moves it back, it is sent, and the queue is empty again. The real dead letter queue
+    has `retentionSeconds` 30 days.
+  - `reminders.test.ts`: a missed reminder sends the `reminderMissed` alert with the
+    booking id. `shutdown.test.ts`: monitoring is the last step; if it fails, exit 1 after
+    every other step.
+- **Broken on purpose** (file copied, restored, checksum matched each time): `beforeSend`
+  doesn't scrub → 1 failed; 4xx captured too → 1; no `request_id` tag → 1; unhandled
+  rejection mode `warn` → 1 (first hung Jest, see below); no monitoring shutdown step → 5;
+  no fingerprint → 2; no test-run guard → 1. Dead-letter alerts: path (a) not alerted → 4;
+  path (b) off by one (`>` instead of `>=`) → 3; alert on every failed attempt → 3;
+  `includeMetadata` off (no `retryLimit`, so the last attempt can't be seen) → 1; the
+  default 14-day retention → 2.
+- **Changed in the PR (option B, decision 089):** the first version had a worker on the
+  dead letter queue that reported and then completed each job. pg-boss's `redrive()` can't
+  move completed jobs, so the worker, its tests and a hand-written re-send SQL file were
+  removed; the email worker now sends the alert when it gives a job up.
+- **Found while testing:**
+  - My first fake transport made `flush()` return true straight away, so `Sentry.close()`
+    didn't wait for a send in progress and the child-process tests saw nothing.
+    `SENTRY_DEBUG=1` showed "Captured error event" with no send. Now the fake is built on
+    Sentry's own `createTransport`, so queueing and flushing behave as in production.
+  - Break `warn` left the child process running for ever, and Jest hung. Every child now
+    has a time limit (SIGKILL), and a killed child reports no exit code, so it can never
+    pass a test that expects exit code 1.
+  - That limit was 15 s at first: in 1 of 5 full runs, 2 child tests failed with exit code
+    `null` (killed). Timed: the child takes ~3.5 s on an idle laptop and 8–12 s with the
+    CPU busy (it compiles TypeScript with tsx); it always printed the right lines. Raised to
+    45 s (Jest limit 60 s). Then: 3/3 monitoring runs under load passed, the `warn` break
+    still fails, 2 full runs passed.
+  - An alert event (`captureMessage`) carries a stack trace, and Sentry sends the source
+    lines around each frame: a secret written as a literal in the test showed up there,
+    while the scrubbed `extra.reason` was correct. Our code holds no secrets, so the test
+    now keeps the literal away from the frames; recorded in decision 087 with the machine
+    details Sentry adds (CPU, memory, locale, package list).
+  - The two alert events of one test arrive in either order (sent in parallel): matched
+    by content, not position.
+  - Sentry prints a `console.warn` once in `monitoring.test.ts`: Jest doesn't allow
+    `module.register()`, so Sentry's diagnostics-channel hooks (used for spans) aren't
+    registered. Only in Jest; we record no spans.
+- **Full `npm test`:** 26 suites, 267/267 (twice). Lint, Prettier and `tsc` clean.
+- **Not checked yet (after deploy):** the start-up check event in Sentry (environment
+  `production`, release = commit); that the 3 alert rules email me; that Render's new start
+  command still logs the shutdown lines; `pgboss.queue` shows `retention_seconds` 2592000
+  for `email.dead-letter` (read-only SELECT).

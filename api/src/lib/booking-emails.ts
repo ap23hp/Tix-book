@@ -4,6 +4,7 @@ import {
   eventReminderEmail,
 } from "./email-templates.js";
 import { getLogger } from "./logger.js";
+import { ALERTS, reportAlert, type Alert } from "./monitoring.js";
 import { prisma } from "./prisma.js";
 import { webUrl } from "./web-url.js";
 
@@ -105,6 +106,8 @@ export async function sendEventReminderEmail(
   bookingId: string,
   now: Date = new Date(),
   log: (line: string) => void = (line) => getLogger().warn(line),
+  // A parameter for the same reason as `log`: a test can see the alert
+  alert: (alert: Alert, details: Record<string, string>) => void = reportAlert,
 ): Promise<ReminderOutcome> {
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
@@ -138,6 +141,8 @@ export async function sendEventReminderEmail(
   // before the event. Logged, because otherwise nobody would know.
   if (event.startsAt <= now) {
     log(`[jobs] reminder missed: event already started (${key})`);
+    // One grouped Sentry issue for all missed reminders (decision 088)
+    alert(ALERTS.reminderMissed, { bookingId: booking.id });
     return { status: "skipped", reason: "event started" };
   }
 

@@ -56,7 +56,9 @@ EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
-# node directly, not "npm start": npm doesn't pass SIGTERM on to the app, so
-# the graceful shutdown (decision 080) would never run and Docker would
-# kill the process after its timeout
-CMD ["node", "dist/index.js"]
+# node directly, never "npm start" (decision 085): on Render, with
+# "npm start", SIGTERM never reached the app, so the graceful shutdown
+# (decision 080) never ran; with node directly it does. --import loads
+# error monitoring before the app (decision 085). The same command as
+# Render's start command and package.json's "start" script.
+CMD ["node", "--import", "./dist/instrument.js", "dist/index.js"]

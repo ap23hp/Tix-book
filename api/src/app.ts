@@ -10,6 +10,7 @@ import { paymentsRouter } from "./routes/payments.js";
 import { ticketsRouter } from "./routes/tickets.js";
 import { NO_STORE, noStoreByDefault } from "./lib/cache-headers.js";
 import { getLogger } from "./lib/logger.js";
+import { captureServerError } from "./lib/monitoring.js";
 import { requestContext } from "./middleware/request-context.js";
 const app = express();
 
@@ -80,6 +81,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   // finds this exact log line (decision 084). 4xx answers don't need it:
   // they say what was wrong.
   getLogger().error({ err }, "unhandled error");
+  // Only 500s reach Sentry, never a 4xx (decision 088)
+  captureServerError(err, res.locals.requestId);
   res.status(500).json({
     error: "Something went wrong",
     requestId: res.locals.requestId,

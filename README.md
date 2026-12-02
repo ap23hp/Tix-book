@@ -142,7 +142,7 @@ You need Node.js 22 and a PostgreSQL database for development (for example a fre
 
 **Environment variables.** Each app has an example file with every variable it reads, with placeholder values and a comment on each:
 
-- [`api/.env.example`](./api/.env.example) → copy to `api/.env`: `DATABASE_URL` (the dev database), `SEED_ALLOWED_HOST` (the seed refuses to run on any other host), optional `PORT`, `LOG_LEVEL`, and the optional `GOOGLE_*` settings for "Continue with Google"
+- [`api/.env.example`](./api/.env.example) → copy to `api/.env`: `DATABASE_URL` (the dev database), `SEED_ALLOWED_HOST` (the seed refuses to run on any other host), optional `PORT`, `LOG_LEVEL`, `SENTRY_*` (off without a DSN; tests never send), and the optional `GOOGLE_*` settings for "Continue with Google"
 - [`web/.env.example`](./web/.env.example) → copy to `web/.env.local`: `API_URL`, the address of your local API
 
 Email (optional): put a Resend API key, `EMAIL_FROM` and `EMAIL_SANDBOX_ALLOWLIST` (your own address) in `api/.env`. Without a key, emails are skipped and logged; bookings work the same. `npm run email:test` sends one sample email to the allowlisted address. Start the API from the `api/` folder, so its `.env` is found.
@@ -186,7 +186,7 @@ npm run dev
 | Part | Where | Notes |
 |---|---|---|
 | Web | Vercel | Root Directory `web`. `API_URL` points at the Render API. Every branch gets a Preview deployment; `main` goes to Production. |
-| API | Render (free web service) | Environment variables: `DATABASE_URL` (Neon production branch), `WEB_URL`, the `GOOGLE_*` settings, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TICKET_JWT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_SANDBOX_ALLOWLIST`. Values live only in Render, never in the repo. |
+| API | Render (free web service) | Environment variables: `DATABASE_URL` (Neon production branch), `WEB_URL`, the `GOOGLE_*` settings, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TICKET_JWT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_SANDBOX_ALLOWLIST`, optional `SENTRY_DSN` (error monitoring, decision 086). Start Command: `node --import ./dist/instrument.js dist/index.js`, never `npm start`, so Render's stop signal reaches the app (decision 085). Values live only in Render, never in the repo. |
 | Database | Neon | `production` branch for Render, `dev` branch for local work and tests (decision 019). pg-boss creates its own `pgboss` schema the first time the API starts. |
 | Wake-up | GitHub Actions | `.github/workflows/wake-api.yml` calls `/health` every 3 hours (decision 052). It can also be run by hand from the Actions tab. |
 
