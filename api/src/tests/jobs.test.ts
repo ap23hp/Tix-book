@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   describe,
   it,
@@ -14,9 +15,12 @@ import { emailGateway, EmailSendError } from "../lib/email.js";
 import { sendBookingConfirmedEmail } from "../lib/booking-emails.js";
 import {
   createQueues,
+  DEAD_LETTER_QUEUE_OPTIONS,
+  type DeadLetterDeps,
   enqueueBookingConfirmedEmail,
   QUEUES,
   runEmailJob,
+  startDeadLetterWorker,
   startJobs,
   startWorker,
   stopJobs,
@@ -340,4 +344,155 @@ it("the real queues exist with retries, backoff and a dead letter queue", async 
     retryBackoff: true,
     deadLetter: QUEUES.deadLetter,
   });
+});
+
+it("the dead letter queue retries at most 3 times, keeps jobs 30 days, has no dead letter queue itself", async () => {
+  const queue = await boss.getQueue(QUEUES.deadLetter);
+  expect(queue).toMatchObject({
+    retryLimit: 3,
+    retryDelay: 60,
+    retryBackoff: true,
+    deleteAfterSeconds: 30 * 24 * 60 * 60,
+  });
+  expect(queue?.deadLetter ?? null).toBeNull();
+  expect(DEAD_LETTER_QUEUE_OPTIONS.retryLimit).toBe(3);
+});
+
+// The real dead letter queue (in the test schema) and its real worker, fed
+// by a test queue whose jobs fail permanently. Reports go to a fake.
+describe("the dead letter worker (real pg-boss)", () => {
+  const source = `test-dlw-${runId}`;
+  const dlqJobIds: string[] = [];
+
+  beforeAll(async () => {
+    await createQueues(boss, { main: source, deadLetter: QUEUES.deadLetter });
+    await startWorker(
+      boss,
+      source,
+      (job) =>
+        runEmailJob(job, async () => {
+          throw new EmailSendError("Resend answered 401", false);
+        }),
+      0.5,
+    );
+  });
+  afterAll(async () => {
+    await boss.offWork(source);
+    await boss.offWork(QUEUES.deadLetter);
+    if (dlqJobIds.length) await boss.deleteJob(QUEUES.deadLetter, dlqJobIds);
+    await boss.deleteQueue(source);
+  });
+
+  async function deadLetterFor(bookingId: string) {
+    await boss.send(source, { bookingId });
+    let found: { id: string } | undefined;
+    const end = Date.now() + 20_000;
+    while (!found && Date.now() < end) {
+      [found] = await boss.findJobs(QUEUES.deadLetter, { data: { bookingId } });
+      if (!found) await new Promise((r) => setTimeout(r, 250));
+    }
+    if (!found) throw new Error("not dead-lettered in time");
+    dlqJobIds.push(found.id);
+    return found.id;
+  }
+
+  async function stateOf(id: string, wanted: string) {
+    const end = Date.now() + 20_000;
+    while (Date.now() < end) {
+      const [job] = await boss.findJobs(QUEUES.deadLetter, { id });
+      if (job?.state === wanted) return job;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error(`job never reached ${wanted}`);
+  }
+
+  it("reports where the job came from, then completes it", async () => {
+    const reports: Record<string, unknown>[] = [];
+    const deps: DeadLetterDeps = {
+      monitoringOn: () => true,
+      report: (_alert, details) => void reports.push(details ?? {}),
+      flush: async () => true,
+    };
+    const id = await deadLetterFor(`b-dlw-ok-${runId}`);
+    await startDeadLetterWorker(boss, deps, 0.5);
+
+    await stateOf(id, "completed");
+    await boss.offWork(QUEUES.deadLetter);
+    expect(reports).toContainEqual(
+      expect.objectContaining({
+        deadLetterJobId: id,
+        bookingId: `b-dlw-ok-${runId}`,
+        sourceQueue: source,
+        reason: "Resend answered 401",
+      }),
+    );
+  }, 40_000);
+
+  it("leaves the job to be retried when the report can't be flushed", async () => {
+    let flushes = 0;
+    const deps: DeadLetterDeps = {
+      monitoringOn: () => true,
+      report: () => {},
+      flush: async () => {
+        flushes++;
+        return false;
+      },
+    };
+    const id = await deadLetterFor(`b-dlw-fail-${runId}`);
+    await startDeadLetterWorker(boss, deps, 0.5);
+
+    // "retry": pg-boss will run it again (in about a minute). Its
+    // retryCount only goes up when it is picked up again, so it's still 0.
+    const job = await stateOf(id, "retry");
+    await boss.offWork(QUEUES.deadLetter);
+    expect(flushes).toBe(1);
+    expect(JSON.stringify(job)).toContain("will retry");
+  }, 40_000);
+
+  // The SQL that decision 089 tells me to run by hand in production, run
+  // here on the test schema exactly as written (only the schema and the id
+  // are swapped in), so the documented procedure is known to work.
+  it("the documented re-send SQL puts a finished dead letter back in its queue", async () => {
+    const bookingId = `b-dlw-resend-${runId}`;
+    const id = await deadLetterFor(bookingId);
+    const deps: DeadLetterDeps = {
+      monitoringOn: () => false,
+      report: () => {},
+      flush: async () => true,
+    };
+    await startDeadLetterWorker(boss, deps, 0.5);
+    await stateOf(id, "completed");
+    await boss.offWork(QUEUES.deadLetter);
+
+    const template = readFileSync(
+      new URL("../../scripts/resend-dead-letter.sql", import.meta.url),
+      "utf8",
+    );
+    const resend = (jobId: string) =>
+      prisma.$queryRawUnsafe<{ name: string; data: unknown }[]>(
+        template
+          .replaceAll("pgboss.", "pgboss_test.") // the tests' schema
+          .replace("'DEAD-LETTER-JOB-ID'", `'${jobId}'`),
+      );
+
+    const rows = await resend(id);
+    expect(rows).toEqual([
+      expect.objectContaining({ name: source, data: { bookingId } }),
+    ]);
+
+    // The source queue's worker really runs it: it fails again (this
+    // queue's worker always gets a 401), so a second dead letter appears
+    let copies: { id: string; state: string }[] = [];
+    const end = Date.now() + 20_000;
+    while (copies.length < 2 && Date.now() < end) {
+      copies = await boss.findJobs(QUEUES.deadLetter, { data: { bookingId } });
+      if (copies.length < 2) await new Promise((r) => setTimeout(r, 250));
+    }
+    const second = copies.find((c) => c.id !== id);
+    if (second) dlqJobIds.push(second.id);
+    expect(second).toBeDefined();
+
+    // A dead letter that hasn't been handled yet is never re-sent
+    expect(await resend(second?.id ?? randomUUID())).toEqual([]);
+  }, 60_000);
 });
