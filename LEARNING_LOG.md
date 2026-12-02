@@ -1800,3 +1800,23 @@ never alerts.
 
 **Interview line:** "I alert at the moment a job is given up, once per job, and leave it
 waiting in the dead letter queue so it can be redriven after the fix."
+
+## Modulo bias (#109, 2 Dec 2026)
+
+**What:** picking a character with `randomByte % 31`. A byte has 256 values, and 256 isn't a
+multiple of 31: 256 = 8 × 31 + 8. So the first 8 characters each get one extra value, 9 in
+256 instead of 8: they're 12.5% more likely. `crypto.randomInt(31)` throws away values that
+would cause this, so every character has the same chance.
+
+**Interview line:** "To pick from N items securely I use `crypto.randomInt(N)`, not a random
+byte modulo N, because modulo is biased unless N divides the byte range."
+
+## Static analysis findings (#109, 2 Dec 2026)
+
+**What:** CodeQL reads the code and flags patterns. It can't see everything: our own rate
+limiter, CSRF middleware and cookie options passed through a spread looked "missing" to it.
+So each alert gets read, judged real or false positive, and either fixed (with a test that
+fails without the fix) or dismissed with a written reason.
+
+**Interview line:** "I triage static-analysis alerts one by one: fix the real ones with a test,
+dismiss the false positives with a reason, never bulk-dismiss."
