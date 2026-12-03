@@ -669,7 +669,7 @@ fails. The first re-render test used `<Profiler>`, and it passed even when the b
 there: Profiler didn't report the re-render. A plain `jest.fn()` called during render
 caught it. Lesson: a test that never failed hasn't proved anything yet.
 
-**Interview lines:**
+**Takeaways:**
 - "I used the native dialog with showModal(), so the browser gives me the focus trap,
   Escape and focus return."
 - "A live region has to exist before its content changes, so the toast container is
@@ -712,7 +712,7 @@ matches, it throws `P2025` (Prisma docs). A test runs that on the real database.
 **Testing lesson again:** I broke the ownership check and the merged-rules check on purpose.
 Both made tests fail, so the tests really protect them.
 
-**Interview lines:**
+**Takeaways:**
 - "IDOR is trusting an id from the client. I load the row and compare its owner with the
   session user, in one shared function."
 - "For a partial update I merge the patch with the saved row and validate the result,
@@ -760,7 +760,7 @@ same page for "doesn't exist" and "not yours" (the API answers 404 for both).
 but not the edits. Always read `git status` before committing: `RM` / ` M` meant
 "staged rename, unstaged changes".
 
-**Interview lines:**
+**Takeaways:**
 - "datetime-local has no time zone; the browser uses its own, so I convert in the
   browser's zone in both directions and test it with a pinned TZ."
 - "I check the focus trap in a real browser, because jsdom doesn't implement dialog."
@@ -799,7 +799,7 @@ Automated checks only find part of the problems, so I also did a keyboard pass b
 measured a hidden copy of the page, and a focus recorder missed events. Lesson: when a
 result looks surprising, check the measurement before "fixing" the code.
 
-**Interview lines:**
+**Takeaways:**
 - "N+1 means one query per row. I load the counts for the whole page in one grouped query."
 - "I keep one function for seats left, so two pages can never show different numbers."
 - "axe finds the mechanical problems; a keyboard pass finds the rest."
@@ -832,7 +832,7 @@ and a cron every minute would keep Neon awake all month.
 (pool of 10). Prisma's defaults (2s to start, 5s to run) were too short for 20 bookings at
 once, so booking transactions get 10s.
 
-**Interview lines:**
+**Takeaways:**
 - "I lock the event row with SELECT FOR UPDATE, count inside the lock, and insert, so two
   requests can't both see the last seat. A test with 20 parallel requests proves it, and
   fails when I remove the lock."
@@ -861,7 +861,7 @@ the other forever. Postgres checks for this after about a second and cancels one
 because the two transactions never overlapped (starting a transaction over the network took
 longer than my 500 ms wait). I fixed it by waiting until both held their first lock.
 
-**Interview lines:**
+**Takeaways:**
 - "I measured both. Optimistic wins when most requests fail early; with many successes at
   once it retries so much it's twice as slow, so I kept the row lock."
 - "Deadlocks come from taking locks in different orders. Postgres detects them and cancels
@@ -890,7 +890,7 @@ effect cleanup (Activity runs cleanups when it hides a page), and the booking di
 before navigating. jsdom tests didn't catch it at first because nothing hid the page; the
 new test wraps the modal in `<Activity>` and hides it.
 
-**Interview lines:**
+**Takeaways:**
 - "The countdown uses the server's time and only measures elapsed time locally, so it
   can't be fooled by the user's clock."
 - "A modal dialog makes everything else inert. With pages kept alive but hidden, a modal
@@ -918,7 +918,7 @@ these; component tests with fixed props don't.
 **axe on the booking pages:** the dialog, the held booking (with the live countdown), the
 confirmed booking and My tickets: no violations.
 
-**Interview lines:**
+**Takeaways:**
 - "My end-to-end tests drive two users at once, so I can test 'someone else got the last
   seat' for real, and that test found a bug unit tests couldn't."
 - "When a parent re-renders with new data, a component that returns early can unmount
@@ -950,7 +950,7 @@ refund uses the payment id as Stripe's idempotency key, so retries refund once.
 byte-order mark, and Postgres failed with `syntax error at or near "\u{feff}"`. Nothing was
 applied (it failed on the first character); removing the 3 bytes fixed it.
 
-**Interview lines:**
+**Takeaways:**
 - "I never trust the redirect: the booking is confirmed by a signed webhook, and the webhook
   handler is idempotent because Stripe delivers at least once."
 - "A payment can arrive after the seat hold ends; I re-check seats under the same row lock
@@ -987,7 +987,7 @@ checkout.stripe.com, then signs a webhook itself the way Stripe does (HMAC-SHA25
 - `tsx watch` started by another program never starts the server (already noted in the
   Playwright config); stopping `npm` also left the `tsx` child holding port 4000.
 
-**Interview lines:**
+**Takeaways:**
 - "The success page is not proof of payment. My page waits for the server, which only
   trusts Stripe's signed webhook."
 - "I poll with a cleanup that aborts the request and clears the timer, so leaving the page
@@ -1022,7 +1022,7 @@ result.
 so its test file runs in Node (`@jest-environment node`). The shared setup file assumed a
 browser (`HTMLDialogElement`) and now skips that part when there's no DOM.
 
-**Interview lines:**
+**Takeaways:**
 - "My tickets are signed JWTs: the signature proves we issued them, and because a JWT
   can't be revoked, the door check also asks the database whether the booking is still
   confirmed."
@@ -1055,7 +1055,7 @@ it).
 types were generated again (`npx next typegen`); `next dev` and `next build` do this
 automatically.
 
-**Interview lines:**
+**Takeaways:**
 - "Every seat number in the app comes from one function, so the organiser's dashboard and
   the public page can't disagree."
 - "Organisers see attendee names, not emails: they don't need them to run the event."
@@ -1084,7 +1084,7 @@ failed 2 tests; so did letting everyone through the sandbox.
 **Small surprise:** Node formats en-GB dates as "Saturday, 5 December" (with a comma). My
 first test expected no comma; the test was wrong, not the code.
 
-**Interview lines:**
+**Takeaways:**
 - "I depend on an interface, not a vendor, so tests never send real email and swapping
   providers changes one file."
 - "I only retry errors that can succeed on a retry, and the idempotency key makes the retry
@@ -1102,7 +1102,7 @@ in the inbox, not spam, and `<check escaping>` showed as text. The link was rewr
 through resend-clicks.com (click tracking), which we can't turn off without our own
 domain (decision 049).
 
-**Interview line:** "My tests run in UTC like the server, so a time zone bug can't hide
+**Takeaway:** "My tests run in UTC like the server, so a time zone bug can't hide
 behind my laptop's settings."
 
 ## 2026-11-23 — Phase 6b: a job queue for the confirmation email
@@ -1139,7 +1139,7 @@ everything. Lesson: restore from a copy, or commit first.
 user; the worker logged `skipped: sandbox (booking-confirmed/<id>)` a few seconds later.
 Test data and the job were deleted afterwards.
 
-**Interview lines:**
+**Takeaways:**
 - "The job is written in the same transaction as the booking, so there's never a
   confirmed booking without its email, or an email for a booking that rolled back."
 - "I only retry errors that can succeed on a retry; the rest go straight to a dead
@@ -1168,7 +1168,7 @@ Neon awake about 20 minutes. Every 3 hours is my estimate of a fair balance (abo
 the copy (my new rule after 6b), then checked the working tree was identical. Removing the
 "moved later" check, the cancelled-event check, or the delay each failed tests.
 
-**Interview lines:**
+**Takeaways:**
 - "Delayed jobs are re-checked when they run, because the world changes between
   queueing and sending."
 - "On a free plan that sleeps, I use an external scheduler to wake the server, and I
@@ -1197,7 +1197,7 @@ open-circuit error permanent each failed tests.
 **Dead letter redrive:** a test dead-letters a job (permanent error), "fixes the cause",
 calls `redrive()`, and the job runs again and completes.
 
-**Interview line:** "Retries handle one failing request; a circuit breaker stops the
+**Takeaway:** "Retries handle one failing request; a circuit breaker stops the
 whole app from hammering a provider that's down, and gives it time to recover."
 
 ## 2026-11-24 — Phase 6 wrap-up
@@ -1216,7 +1216,7 @@ package.json. That's only true when nothing else sets the version; on Render it'
 `NODE_VERSION` variable. Decision 054 corrects it. Lesson: say which setting wins, not
 just which settings exist.
 
-**Interview line:** "I treat email as a background job with an outbox-style enqueue,
+**Takeaway:** "I treat email as a background job with an outbox-style enqueue,
 retries, a dead letter queue and a circuit breaker, and I can explain what each one
 protects against."
 
@@ -1251,7 +1251,7 @@ body and got 400. A unit-level search for every caller would have found it soone
 the wrong-event check, the other-organiser check, the camera cleanup on hide, the same-code
 pause, and the live region each failed tests.
 
-**Interview line:** "Check-in is a compare-and-set in a single UPDATE: the database picks
+**Takeaway:** "Check-in is a compare-and-set in a single UPDATE: the database picks
 exactly one winner, and I proved it with a concurrent test that fails when the condition is
 removed."
 
@@ -1286,7 +1286,7 @@ full-screen image all the time still passed. Counting `<img>` elements in the DO
 correction L, the QR not full width, CSS padding back, the full-screen option ignored, and
 the full-screen image always drawn each failed a test.
 
-**Interview line:** "The scanner bug was a pixels-per-module problem: I measured the QR
+**Takeaway:** "The scanner bug was a pixels-per-module problem: I measured the QR
 version and the drawn size, made it fill the screen with a proper quiet zone, and wrote up
 how to shrink the signed token if that isn't enough."
 
@@ -1310,7 +1310,7 @@ and the camera still opened. Playwright can launch Chromium with
 `exact` back camera, no resolution, logging in production, no log, and the camera not
 stopped on hide each failed tests.
 
-**Interview line:** "I ask the camera for 1080p as an ideal, not a minimum: min and exact
+**Takeaway:** "I ask the camera for 1080p as an ideal, not a minimum: min and exact
 are hard requirements that make getUserMedia fail on cameras that can't meet them, and I
 read getSettings() to see what the browser actually gave."
 
@@ -1340,7 +1340,7 @@ colour planes are all 128. The test draws the ticket's QR code into one frame.
 motion, scrolling only the video, two separate buttons (focus lost), and the result moved
 above the camera button each failed a unit test; no scroll also failed the phone e2e test.
 
-**Interview line:** "I reproduced the phone bug with Playwright's toBeInViewport at 390 px,
+**Takeaway:** "I reproduced the phone bug with Playwright's toBeInViewport at 390 px,
 grouped the camera and result in one panel that scrolls into view, respected reduced
 motion, and kept focus where it was because the button element never changes."
 
@@ -1390,7 +1390,7 @@ the break wasn't a real break. Done properly, the test failed (5 seats shown ins
 **A mistake:** `prettier --write src/lib/*.ts` reformatted 19 files I hadn't touched (line
 endings). I checked they had no other changes and restored them. Format only named files.
 
-**Interview line:** "I cache event rows but never seats left, because holds expire on their
+**Takeaway:** "I cache event rows but never seats left, because holds expire on their
 own; I invalidate with a version number in the key; and if Redis is down the site falls back
 to Postgres and to in-memory rate limits, so it gets slower but never less safe."
 
@@ -1406,7 +1406,7 @@ each case looks different in the logs. The limit line prints once, so logs can't
 **Passing the log function in:** `createProxyLogger({ log })` takes the function that writes a
 line. Production uses `console.log`; tests pass one that pushes into an array and count it.
 
-**Interview line:** "When a log is missing, I first make the silence mean one thing: an 'armed'
+**Takeaway:** "When a log is missing, I first make the silence mean one thing: an 'armed'
 line at startup and a 'limit reached' line, so the next deploy tells me where it stops,
 instead of guessing a fix."
 
@@ -1423,7 +1423,7 @@ before, forgetting to switch it off gave no limits in production (impossible to 
 **Tests set their own env:** `jest.setup-env.js` runs in every test file before the modules
 load, so tests don't depend on what's in my `.env`.
 
-**Interview line:** "A security setting should fail safe: if the variable is missing, the
+**Takeaway:** "A security setting should fail safe: if the variable is missing, the
 protection is on. Our rate-limit exemption was on by default, and on Render every request
 looked local, so the limits were silently off until I made it opt-in."
 
@@ -1449,7 +1449,7 @@ characters) before the Postgres lookup, and answer 401 at once if it can't be a 
 Cheap and safe, but it only stops badly made cookies: well-formed random tokens still cost one
 read.
 
-**Interview line:** "I key a rate limit on the most reliable identity I have: the user id when
+**Takeaway:** "I key a rate limit on the most reliable identity I have: the user id when
 there's a session, the IP only before login, because behind a proxy many people share one IP."
 
 ## Known limitations, made visible: late and missed reminders (#87, 26 Nov 2026)
@@ -1474,7 +1474,7 @@ also takes `log`, so the test collects the lines in an array instead of reading 
 every 5 seconds (workers looking for jobs, plus its own housekeeping). Neon only sleeps after
 5 idle minutes, so it stays awake as long as Render does.
 
-**Interview line:** "When I can't fix a limitation within the budget, I document it and add a
+**Takeaway:** "When I can't fix a limitation within the budget, I document it and add a
 log line, so a silent failure becomes something I can measure."
 
 ## A connection pool should fail fast (#87, 26 Nov 2026)
@@ -1488,7 +1488,7 @@ connections and, when all 10 were busy, a request waited forever (`connectionTim
 **The change:** `max: 5` and `connectionTimeoutMillis: 5000` in `prisma.ts`. The test fills a
 1-connection pool and checks the next request gets a timeout error quickly, not a hang.
 
-**Interview line:** "A pool caps how many connections one process opens; it should fail fast
+**Takeaway:** "A pool caps how many connections one process opens; it should fail fast
 when it's full, not queue forever."
 
 ## Indexes, EXPLAIN ANALYZE and counting queries (#89, 26 Nov 2026)
@@ -1512,7 +1512,7 @@ straight from the index, with no sort.
 `include` doesn't do that: it fetches all the related rows in one `IN (...)` query. The test
 counts SQL queries for 1 row and for 10 and expects the same number.
 
-**Interview line:** "An index is a sorted copy of some columns that lets Postgres jump to the
+**Takeaway:** "An index is a sorted copy of some columns that lets Postgres jump to the
 rows it needs; I check with EXPLAIN ANALYZE on realistic data, and I test for N+1 by counting
 queries for 1 row and for many."
 
@@ -1533,7 +1533,7 @@ Playwright and the browser's own PerformanceObserver (`node scripts/vitals.mjs`)
 **The shift I found:** the loading skeleton was shorter than the screen, so the footer was
 visible and jumped down when the events arrived. A skeleton should have the real page's shape.
 
-**Interview line:** "Before caching a response, I check what's in it: our public event page
+**Takeaway:** "Before caching a response, I check what's in it: our public event page
 includes live seats left, so it gets no-store; at scale I'd cache the event details and fetch
 the seat count separately."
 
@@ -1558,7 +1558,7 @@ fails sometimes would be hidden in the same way.
 **How I checked the fix:** I removed a filter in the route on purpose and saw the test fail,
 then restored the file and checked its checksum. Then 3 full parallel runs: 230/230 each.
 
-**Interview line:** "A flaky test usually depends on something it doesn't control; I make each
+**Takeaway:** "A flaky test usually depends on something it doesn't control; I make each
 test create and read only its own data, so it passes the same way in any order, in parallel,
 and on an empty CI database."
 
@@ -1584,7 +1584,7 @@ never `node_modules` or build output.
 file. Exit 2 = someone changed `schema.prisma` without making a migration. I added a
 column on purpose to see it fail.
 
-**Interview line:** "Every PR runs four jobs in parallel (API, web, Docker image, end-to-end)
+**Takeaway:** "Every PR runs four jobs in parallel (API, web, Docker image, end-to-end)
 against a throwaway Postgres, with no secrets, and `main` only accepts changes where all
 four are green."
 
@@ -1607,7 +1607,7 @@ unhealthy. CI waits for "healthy" instead of guessing with a sleep.
 **`node`, not `npm start`:** `docker stop` sends SIGTERM to the main process. npm doesn't
 pass it on, so the app would never hear it and would be killed after the timeout.
 
-**Interview line:** "The API image is a two-stage build that runs as a non-root user with no
+**Takeaway:** "The API image is a two-stage build that runs as a non-root user with no
 dev dependencies; CI builds it, waits for its health check and checks that it stops
 cleanly."
 
@@ -1623,7 +1623,7 @@ container, because my local test ran on Windows and the image is Linux.
 **`devOptional`:** a package that is a dev dependency of my project AND an optional
 dependency of a production package. Only `--omit=dev --omit=optional` together remove it.
 
-**Interview line:** "My image check caught dev tooling in production: an optional peer
+**Takeaway:** "My image check caught dev tooling in production: an optional peer
 dependency of the Prisma client made npm keep TypeScript and the Prisma CLI; pruning optional
 dependencies too cut node_modules by two thirds, and CI now loads the app inside the
 container to prove nothing it needs went missing."
@@ -1643,7 +1643,7 @@ second signal, a failing step, and the deadline (without waiting 25 real seconds
 uses a real HTTP server: a slow request still gets its answer after close, and only then
 does close finish.
 
-**Interview line:** "On SIGTERM the API stops taking new connections, drains in-flight
+**Takeaway:** "On SIGTERM the API stops taking new connections, drains in-flight
 requests and the current background job, closes the DB pool and exits, all inside a
 deadline shorter than the platform's grace period."
 
@@ -1659,7 +1659,7 @@ rename or drop in the same deploy as the code change.
 **Rollback = redeploy the older code.** The schema only goes forward. A wrong migration is
 fixed with a new migration, not an undo.
 
-**Interview line:** "Migrations are forward-only and backwards-compatible, expand then
+**Takeaway:** "Migrations are forward-only and backwards-compatible, expand then
 contract, so rolling back is just redeploying the previous version; I never roll back the
 schema."
 
@@ -1680,7 +1680,7 @@ writes. One wins, the other 4 must retry: every time, on any machine.
 **Size it to what can really run at once:** the pool has 5 connections, so a barrier of 15
 would wait forever. And its safety timer is cleared afterwards, so it can't keep Jest alive.
 
-**Interview line:** "To test a race deterministically, I don't hope for timing: I put a
+**Takeaway:** "To test a race deterministically, I don't hope for timing: I put a
 barrier between the read and the write, so every transaction reads the same version before
 any of them writes."
 
@@ -1703,7 +1703,7 @@ only 3 files, with the leaking one near the end.
 **Fix:** `waitAtMost(promise, ms)`: race, then `clearTimeout` in `finally`. Every safety
 timer goes through it, so it can't be forgotten again.
 
-**Interview line:** "A timer you don't clear keeps the Node process alive; in Jest that shows
+**Takeaway:** "A timer you don't clear keeps the Node process alive; in Jest that shows
 up as a force-killed worker, so every safety timeout in a test is cleared in a `finally`."
 
 ## Structured logs with pino (#101, 2 Dec 2026)
@@ -1723,7 +1723,7 @@ middleware stores the request's child logger there, and `getLogger()` reads it. 
 `[Redacted]` before writing. Error messages are cleaned separately (`redactSecrets`),
 because a database error can contain a host name or a connection string.
 
-**Interview line:** "Logs are JSON lines with a level and a request id on every line, and
+**Takeaway:** "Logs are JSON lines with a level and a request id on every line, and
 personal data never goes in them: ids instead of emails, redaction as a safety net."
 
 ## Request IDs (#101, 2 Dec 2026)
@@ -1735,7 +1735,7 @@ it.
 **Why our own:** anything the browser can set is user input. A client could send a fake or
 harmful `x-request-id`, and we'd write it into every log line. So we always generate it.
 
-**Interview line:** "I generate a request id at the edge of my service, return it in a
+**Takeaway:** "I generate a request id at the edge of my service, return it in a
 header and put it on every log line; I never trust one sent by the client."
 
 ## Error monitoring with Sentry (#102, 2 Dec 2026)
@@ -1747,7 +1747,7 @@ tell me what happened; Sentry tells me *that* something happened.
 **Only what we choose:** Sentry starts only if `SENTRY_DSN` is set. Our error handler
 sends 500s, never 4xx (those are the client's mistake and would use up the free quota).
 
-**Interview line:** "Logs are for investigating, error monitoring is for being told: I
+**Takeaway:** "Logs are for investigating, error monitoring is for being told: I
 send unexpected errors to Sentry, grouped, with the request id to find the log lines."
 
 ## Loading code before the app: `node --import` (#102, 2 Dec 2026)
@@ -1757,7 +1757,7 @@ send unexpected errors to Sentry, grouped, with the request id to find the log l
 app, `import` statements are loaded before any code runs, so "init first" inside
 `index.ts` is too late for that hook.
 
-**Interview line:** "In an ESM Node app, instrumentation goes in a separate file loaded
+**Takeaway:** "In an ESM Node app, instrumentation goes in a separate file loaded
 with `--import`, so it starts before any of the app's modules."
 
 ## Signals: run `node`, not `npm start` (#102, 2 Dec 2026)
@@ -1766,7 +1766,7 @@ with `--import`, so it starts before any of the app's modules."
 `npm start` that process is npm, which runs a shell, which runs node. On Render the signal
 never reached node, so our graceful shutdown never ran. Starting `node` directly fixed it.
 
-**Interview line:** "In production I start node directly, never through npm, so the
+**Takeaway:** "In production I start node directly, never through npm, so the
 stop signal reaches my app and it can shut down cleanly."
 
 ## Scrubbing before sending (#102, 2 Dec 2026)
@@ -1775,7 +1775,7 @@ stop signal reaches my app and it can shut down cleanly."
 body, user). Then `beforeSend` removes it again from every event, and removes secrets from
 error messages. The second layer catches what the first misses.
 
-**Interview line:** "Nothing personal leaves the server: collection is off in the SDK,
+**Takeaway:** "Nothing personal leaves the server: collection is off in the SDK,
 and a `beforeSend` hook scrubs every event again as a safety net."
 
 ## Grouping alerts with a fingerprint (#102, 2 Dec 2026)
@@ -1784,7 +1784,7 @@ and a `beforeSend` hook scrubs every event again as a safety net."
 letter alert always uses `email-dead-letter`, so 50 of them are one issue with a count, not
 50 issues. A tag (`alert: dead-letter`) lets an alert rule pick it out.
 
-**Interview line:** "I give alert events a fixed fingerprint so they group into one issue,
+**Takeaway:** "I give alert events a fixed fingerprint so they group into one issue,
 and a tag so the alert rule can filter on it and throttle the emails."
 
 ## Dead-letter alerts (#102, 2 Dec 2026)
@@ -1798,7 +1798,7 @@ letter queue itself, or this was the last attempt (`retryCount` has reached
 `retryLimit`). Only then does it send the alert, so a job that is retried and then works
 never alerts.
 
-**Interview line:** "I alert at the moment a job is given up, once per job, and leave it
+**Takeaway:** "I alert at the moment a job is given up, once per job, and leave it
 waiting in the dead letter queue so it can be redriven after the fix."
 
 ## Modulo bias (#109, 2 Dec 2026)
@@ -1808,7 +1808,7 @@ multiple of 31: 256 = 8 × 31 + 8. So the first 8 characters each get one extra 
 256 instead of 8: they're 12.5% more likely. `crypto.randomInt(31)` throws away values that
 would cause this, so every character has the same chance.
 
-**Interview line:** "To pick from N items securely I use `crypto.randomInt(N)`, not a random
+**Takeaway:** "To pick from N items securely I use `crypto.randomInt(N)`, not a random
 byte modulo N, because modulo is biased unless N divides the byte range."
 
 ## Static analysis findings (#109, 2 Dec 2026)
@@ -1818,5 +1818,5 @@ limiter, CSRF middleware and cookie options passed through a spread looked "miss
 So each alert gets read, judged real or false positive, and either fixed (with a test that
 fails without the fix) or dismissed with a written reason.
 
-**Interview line:** "I triage static-analysis alerts one by one: fix the real ones with a test,
+**Takeaway:** "I triage static-analysis alerts one by one: fix the real ones with a test,
 dismiss the false positives with a reason, never bulk-dismiss."
