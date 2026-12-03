@@ -62,7 +62,7 @@ First complete version, built in phases 1–9 of [PLAN.md](./PLAN.md).
   emails and missed reminders (085–090).
 
 ### Phase 9: Write-up
-- README for recruiters: architecture diagram, key decisions, what broke, how I'd scale it.
+- README: architecture diagram, key decisions, what broke, how I'd scale it.
 - This changelog, and the remaining plan items marked done or dropped.
 
 ### Not in 1.0.0
