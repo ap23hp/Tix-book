@@ -24,6 +24,9 @@ import { getUser } from "../middleware/auth.js";
 export const LIMITS = {
   login: { limit: 10, windowMs: 60_000 }, // 10 a minute
   signup: { limit: 10, windowMs: 60 * 60_000 }, // 10 an hour
+  // Google sign-in callback: each one can make us call Google, so limit it
+  // like login (CodeQL alert #5; shared through Vercel, decision 064)
+  googleCallback: { limit: 10, windowMs: 60_000 }, // 10 a minute
   hold: { limit: 30, windowMs: 60_000 }, // seat holds, 30 a minute
   ticketVerify: { limit: 120, windowMs: 60_000 }, // door scans, 2 a second
 } as const;
