@@ -72,7 +72,7 @@ An event and ticket booking app. Organisers publish events, attendees hold a sea
 **Goal:** a deployed app that lists events and lets someone create one.
 
 Tasks
-- [ ] One-page spec: users, pages, event and booking data (not in the repo: to confirm)
+- [x] ~~One-page spec: users, pages, event and booking data~~ dropped (decided early on: no separate spec; the Issues and DECISIONS.md cover it)
 - [x] Wireframes for every page (mobile and desktop), including the booking flow
 - [x] Database schema: users, events, bookings
 - [x] Choose styling approach (Tailwind, CSS Modules, or a component library), log why
@@ -90,7 +90,7 @@ Tasks
 - [x] First API test and first component test
 - [x] Add eslint-plugin-jsx-a11y; Lighthouse dropped: moved to phase 7 (022), where Core Web Vitals were measured with a script and accessibility with axe
 - [x] Deploy: frontend to Vercel, API to Render, settings in environment variables
-- [ ] GitHub Project board set up with phase 1 tickets (not in the repo: to confirm)
+- [x] GitHub Project board set up with phase 1 tickets (GitHub Projects under my profile, outside the repo)
 
 Concepts: REST design, status codes, schema design, relationships, migrations, seeding, environment variables, Server vs Client Components, generics, async/await, wireframing, mobile-first responsive design
 Accessibility: semantic HTML, form labels, heading order, landmarks (header, nav, main)
@@ -262,7 +262,8 @@ Tasks
 - [x] ~~Collect bugs and feedback; fix and log them~~ dropped with the sessions above
 - [x] ~~k6 load test: e.g. 500 simulated users booking the last seats, record results~~ dropped → Known limitations (README)
 - [x] "How I'd scale this" write-up (README)
-- [x] Screenshots (README); demo video dropped for 1.0.0 (placeholder in the README)
+- [x] Screenshots (README)
+- [ ] Demo video: to do (me) (placeholder in the README)
 - [x] Architecture diagram (Mermaid, README)
 - [x] Final README
 

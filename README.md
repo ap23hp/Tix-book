@@ -110,11 +110,11 @@ Real problems, with the evidence in [QUALITY_NOTES.md](./QUALITY_NOTES.md):
 
 | Where | Tests | What they cover |
 |---|---|---|
-| `api/` | 267 (Jest + Supertest, 26 suites) | Routes, concurrency (oversell, idempotency, deadlock), payments and webhooks, jobs and retries, rate limits, logging, error monitoring, graceful shutdown. Real Postgres; Stripe and Resend replaced. |
+| `api/` | 270 (Jest + Supertest, 27 suites) | Routes, concurrency (oversell, idempotency, deadlock), payments and webhooks, jobs and retries, rate limits, logging, error monitoring, graceful shutdown. Real Postgres; Stripe and Resend replaced. |
 | `web/` | 189 (Jest + React Testing Library, 30 suites) | Components, forms, pages |
 | `web/` | 20 end-to-end (Playwright, 5 files) | Browse, the full booking and payment flow, door scanning on desktop and phone, and 14 accessibility tests with axe (WCAG 2.2 A + AA). The real-Stripe test is skipped in CI. |
 
-Counts from runs on 2 Dec 2026. Important tests were checked by breaking the code on
+Counts from runs on 2 Dec 2026 (API: 3 Dec). Important tests were checked by breaking the code on
 purpose and watching them fail (recorded in QUALITY_NOTES). CI runs all of it on every pull
 request, against a throwaway Postgres.
 
@@ -159,7 +159,10 @@ What I would change with real traffic, and why. None of this is in the code.
   (1 critical, 24 moderate). In production dependencies only: API 4 (1 critical
   `cross-spawn`, 3 high through the Prisma CLI's `effect`), web 0. npm's suggested fix is a
   major downgrade of Prisma, so not applied; never `--force`.
-- **GitHub security alerts:** 8 open CodeQL alerts (6 high, 2 medium) not reviewed yet;
+- **GitHub security alerts:** All 8 CodeQL alerts triaged: 2 fixed (#110), 6 dismissed
+  with a reason each (5 false positives, 1 won't fix: the Stripe webhook). After the fix,
+  CodeQL re-raised the Google callback alert on the moved line (#10); dismissed as a false
+  positive because CodeQL doesn't recognise our own rate limiter. See QUALITY_NOTES.
   Dependabot alerts are off for this repository.
 
 ## Run it locally
