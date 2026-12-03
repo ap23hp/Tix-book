@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 import type { Booking, Prisma } from "../generated/prisma/client.js";
 import { HttpError } from "./errors.js";
 import {
@@ -19,12 +19,17 @@ export const HOLD_MINUTES = 5;
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 10_000 };
 
 // "TIX-7KQ2M9XA": 8 characters from an alphabet without look-alikes
-// (no 0/O, 1/I/L), easy to read out at the door. 32^8 ≈ 1 trillion codes.
-const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+// (no 0/O, 1/I/L), easy to read out at the door. 31 characters, so
+// 31^8 ≈ 853 billion codes.
+export const REFERENCE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export function newReference(): string {
-  const bytes = randomBytes(8);
   let code = "";
-  for (const byte of bytes) code += ALPHABET[byte % ALPHABET.length];
+  for (let i = 0; i < 8; i++) {
+    // randomInt picks each character with the same chance. (A random byte
+    // `% 31` didn't: 256 isn't a multiple of 31, so the first 8 characters
+    // came up 9 times in 256, the others 8. CodeQL alert #8.)
+    code += REFERENCE_ALPHABET[randomInt(REFERENCE_ALPHABET.length)];
+  }
   return `TIX-${code}`;
 }
 

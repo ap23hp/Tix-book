@@ -1398,6 +1398,13 @@ sign-up, and direct callers still can't fake theirs.
 Revisit if: login or sign-up are hit by the shared Vercel limit (real users get 429), or
 holds or ticket checks move to a Server Action (the session cookie is forwarded, so per user
 still works).
+**Update (2 Dec 2026, #109): the Google sign-in callback is limited per IP too**
+(`googleCallback`, 10 a minute, like login), after CodeQL alert #5. Its state check compares
+the query with a cookie the caller sends, so made-up pairs pass it, and each would make the
+API call Google's token endpoint. Same trade-off as login and sign-up (064): every visitor
+through Vercel shares Vercel's IP, so 10 Google sign-ins in one minute across the whole site
+would block the 11th; that person sees a JSON 429 page (the callback is a browser navigation,
+not a fetch) and can try again within a minute. Fixed the same way as above (a secret header).
 
 ## 069 — Reminders while the API sleeps: a known limitation, made visible with logs
 Date: 2026-11-26 (issue #87)

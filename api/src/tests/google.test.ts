@@ -34,7 +34,14 @@ describe("GET /api/v1/auth/google", () => {
     const cookies = String(response.headers["set-cookie"]);
     expect(cookies).toContain("google_oauth_state=");
     expect(cookies).toContain("google_code_verifier=");
-    expect(cookies).toContain("HttpOnly");
+    // Each cookie on its own: never readable by JavaScript, only sent over
+    // HTTPS (CodeQL alerts #1 and #7 can't see these through the spread)
+    const setCookies = response.headers["set-cookie"] as unknown as string[];
+    expect(setCookies).toHaveLength(2);
+    for (const cookie of setCookies) {
+      expect(cookie).toContain("HttpOnly");
+      expect(cookie).toContain("Secure");
+    }
   });
 });
 

@@ -545,3 +545,25 @@ Testing approach, accessibility checks, known issues and things to review.
   `production`, release = commit); that the 3 alert rules email me; that Render's new start
   command still logs the shutdown lines; `pgboss.queue` shows `retention_seconds` 2592000
   for `email.dead-letter` (read-only SELECT).
+
+## CodeQL alerts triaged (#109, 2 Dec 2026)
+- **8 open alerts, all in production API code.** Read first, then sorted:
+  - **#8 biased random (real, fixed):** `newReference` took `byte % 31`; 256 isn't a multiple
+    of 31, so the first 8 characters came up 9 times in 256 and the others 8. Now
+    `crypto.randomInt`. The comment also said 32 characters and "1 trillion" codes: 31^8 ≈
+    853 billion.
+  - **#5 Google callback not rate-limited (real, fixed):** made-up state cookie + query pass
+    the state check, and each would make us call Google. Now `limitByIp("googleCallback")`,
+    10 a minute (decision 068 update).
+  - **False positives, to dismiss on GitHub with a reason each once this merges:** #3 login (has `limitByIp`), #4 `/google`
+    (no authorization or database work), #2 Stripe webhook (signature checked first; a limit
+    would drop Stripe's retries), #6 cookie-parser (CSRF handled by `blockCrossSiteWrites` +
+    SameSite=Lax), #7 and #1 Google cookies (`httpOnly` and `secure` come through the
+    `googleCookieOptions` spread).
+- **New tests:** references match the format and every character is equally likely
+  (20,000 references, the two groups' averages within 5%); the callback gives 429 after 10
+  a minute per IP; each Google cookie is `HttpOnly` and `Secure`.
+- **Broken on purpose** (file copied, restored, checksum matched each time): `byte % 31`
+  again → 1 failed; no limit on the callback → 1 failed; Google cookies without `secure` →
+  1 failed.
+- **Full `npm test`:** 27 suites, 270/270. Lint, Prettier and `tsc` clean.
