@@ -12,7 +12,7 @@ every line.
 
 - **Reply in English only**, even when I write in Hinglish (I'm practising for interviews).
 - **Explain before or right after each change**: what it does and why, in short, plain
-  sentences. No analogies. Give me one "interview line" for each new concept.
+  sentences. No analogies. Give me one "takeaway" for each new concept.
 - **Mechanical work: just do it** (placing files, running lint/tests/build, fixing lint
   and formatting, renaming). **New concepts: explain first**, then build, so I can
   follow along.
