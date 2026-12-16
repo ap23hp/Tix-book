@@ -2291,18 +2291,21 @@ message. Then (C). Not (B): many people race for one seat, and most are disappoi
   (`PATCH /events/:id`), which must trigger the queue too. Refunds free nothing (the refunded
   booking had already lost its seats) and paid bookings can't be cancelled; if that is added,
   it must trigger the queue as well.
-- **Late payments (changes decision 041):** if someone is waiting, the queue goes first and
-  the late payer is refunded. If nobody is waiting, 041 stays: confirm if the seats are still
-  free, refund if not.
+- **Late payments (adds a step to decision 041):** under the event lock, offer free seats to
+  the queue first, then confirm the late payer if enough seats are left; refund only if not.
 **Trade-off accepted:** until (A) is built, the page still says only "Sold out". With (C):
 - seats are blocked longer: 5 minutes, then 15 for each person who doesn't pay
-- fair to the queue, but more late payers are charged and refunded
+- fair to the queue, but a late payer is refunded when the queue takes the seats they would
+  have got today
 - Render sleeps after 15 idle minutes, so the job that ends a 15-minute offer can run late
   (the same cause as decision 069); a job 5 minutes after a hold normally runs on time
 - until there is a Resend domain, only allow-listed addresses get the email (decision 049),
   so most people would lose their offer without knowing
 - more moving parts: a waitlist table, a queue, and its own alert when the job is given up
   (decision 089 covers only the email jobs)
-**Open question:** the first person wants 2 seats but only 1 is free. Not decided.
+**Open questions (not decided):**
+- the first person wants 2 seats but only 1 is free
+- free events skip the hold today (decision 036), so (C) needs a rule for them: a free
+  booking must not jump the queue
 **What changes at scale:** an always-on API, so offers end on time; a real email domain;
 metrics for how many offers are paid, to tune the 15 minutes.
