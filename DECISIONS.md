@@ -2259,3 +2259,50 @@ may start the API more than once (deploys, wake-ups): a few events, all in one i
 needs two deploys.
 **What changes at scale:** a synthetic check after each deploy in a staging environment, and
 release health in Sentry instead of a manual look.
+
+## 091 — Waitlist: not built yet
+Date: 2026-12-16 (issue #113)
+**Problem:** when the last seats are on a 5-minute hold (decision 008), the event shows "Sold
+out". If a hold runs out unpaid, its seats count as free again at once (decisions 005, 035),
+but the people who saw "Sold out" have left and nobody tells them.
+**Options considered:**
+(A) honest UI: "Sold out for now: N seats on hold, check back in a few minutes". Needs a
+small API change: the public event returns only `seatsLeft`; the held count goes only to the
+organiser (decision 048)
+(B) a waitlist that emails everyone when a seat comes back
+(C) **a waitlist where the first person gets their own hold (e.g. 15 minutes) and an email**
+**Choice and why:** nothing is built yet. (A) first: small, and it fixes the misleading
+message. Then (C). Not (B): many people race for one seat, and most are disappointed again.
+**How (C) would work:**
+- **A job per hold:** creating a hold also saves a pg-boss job with `startAfter` =
+  `holdExpiresAt`, in the same transaction (as reminders do when a booking is confirmed).
+- **What the job does:** takes the event row lock (decision 034), counts free seats with
+  `takenWhere`, and gives the first person waiting a real hold, with their email job in the
+  same transaction. If the hold was paid, its seats still count as taken: nothing to offer.
+- **Safe to run twice:** the new hold counts as taken, so a second run can't offer the same
+  seats again. It must not depend on changing HELD to EXPIRED: `expireHolds` may have done
+  that already, and the job would then skip the queue.
+- **The offer needs a job too:** the 15-minute hold gets its own, so an unpaid offer moves
+  on to the next person.
+- **New visitors can't jump the queue:** a run-out hold is free before its job runs (workers
+  check every 5 s, later if the API is asleep). So `holdSeats` must also check, under the
+  same lock, whether anyone is waiting.
+- **Other ways seats come back:** today only the organiser raising `seatLimit`
+  (`PATCH /events/:id`), which must trigger the queue too. Refunds free nothing (the refunded
+  booking had already lost its seats) and paid bookings can't be cancelled; if that is added,
+  it must trigger the queue as well.
+- **Late payments (changes decision 041):** if someone is waiting, the queue goes first and
+  the late payer is refunded. If nobody is waiting, 041 stays: confirm if the seats are still
+  free, refund if not.
+**Trade-off accepted:** until (A) is built, the page still says only "Sold out". With (C):
+- seats are blocked longer: 5 minutes, then 15 for each person who doesn't pay
+- fair to the queue, but more late payers are charged and refunded
+- Render sleeps after 15 idle minutes, so the job that ends a 15-minute offer can run late
+  (the same cause as decision 069); a job 5 minutes after a hold normally runs on time
+- until there is a Resend domain, only allow-listed addresses get the email (decision 049),
+  so most people would lose their offer without knowing
+- more moving parts: a waitlist table, a queue, and its own alert when the job is given up
+  (decision 089 covers only the email jobs)
+**Open question:** the first person wants 2 seats but only 1 is free. Not decided.
+**What changes at scale:** an always-on API, so offers end on time; a real email domain;
+metrics for how many offers are paid, to tune the 15 minutes.
