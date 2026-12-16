@@ -149,6 +149,8 @@ What I would change with real traffic, and why. None of this is in the code.
   it sleeps go out late or are missed, and both are logged (decision 069).
 - **No deploy gate.** Render deploys `main` without waiting for CI on `main`; PRs must pass
   CI first (decision 081).
+- **No waitlist.** An event shows "Sold out" while its last seats are on a 5-minute hold; if
+  they come back unpaid, nobody is told (decision 091).
 - **Sentry for the web app** is not set up (API only).
 - **No feature flag**, no session with real users yet, and **no k6 load test** (the
   concurrency numbers come from tests and a locking lab, not a load test).
